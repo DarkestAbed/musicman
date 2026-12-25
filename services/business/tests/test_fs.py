@@ -102,3 +102,30 @@ def test_upload_name_traversal_neutralised(client, roots, audio_samples):
     res = r.json()["results"][0]
     assert res["ok"] and res["path"].startswith("uploads/") and res["path"].endswith("/x.mp3")
     assert res["path"].count("/") == 2 and (roots.path("incoming") / res["path"]).is_file()
+
+
+def test_upload_long_name_keeps_extension(client, roots, audio_samples):
+    data = audio_samples("x.mp3").read_bytes()
+    r = client.post("/upload", files=[("files", ("é" * 120 + ".mp3", io.BytesIO(data), "audio/mpeg"))])
+    res = r.json()["results"][0]
+    assert res["ok"], res
+    assert res["path"].endswith(".mp3") and len(res["path"].rsplit("/", 1)[1].encode()) <= 200
+
+
+def test_upload_disk_full_reports_per_file(client, roots, audio_samples, monkeypatch):
+    import errno
+
+    from musicman_business.routers import fs
+    data = audio_samples("x.mp3").read_bytes()
+    real = fs._write_upload
+
+    def flaky(upload, dst):
+        if dst.name == "b.mp3":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(upload, dst)
+    monkeypatch.setattr(fs, "_write_upload", flaky)
+    r = client.post("/upload", files=[("files", ("a.mp3", io.BytesIO(data), "audio/mpeg")),
+                                      ("files", ("b.mp3", io.BytesIO(data), "audio/mpeg"))])
+    assert r.status_code == 200, r.text
+    a, b = r.json()["results"]
+    assert a["ok"] and not b["ok"] and "space" in b["error"]["message"].lower()

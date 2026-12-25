@@ -10,10 +10,10 @@ from pydantic import BaseModel
 from .. import fileops
 from ..activity import record
 from ..deps import Deps, DepsDep
-from ..layout import sanitize
+from ..layout import MAX_COMPONENT_BYTES, sanitize
 from ..scanner import scan_one
 from ..streaming import ItemResult, stream_batch
-from ..tags.io import AUDIO_EXTS, TMP_SUFFIX
+from ..tags.io import AUDIO_EXTS, TMP_SUFFIX, tmp_path_for
 
 router = APIRouter()
 LABELS = {"incoming": "Incoming", "music": "Music library", "removed": "Removed", "media": "Removable media"}
@@ -160,7 +160,7 @@ async def copy(body: CopyBody, deps: DepsDep):
 
 
 def _write_upload(upload: UploadFile, dst: Path) -> None:
-    tmp = dst.with_name(f".{dst.name}{TMP_SUFFIX}")
+    tmp = tmp_path_for(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(tmp, "xb") as out:
@@ -174,12 +174,21 @@ def _write_upload(upload: UploadFile, dst: Path) -> None:
             tmp.unlink()
 
 
+def _upload_name(filename: str | None) -> str:
+    """A safe file name that keeps its extension even when the stem has to be shortened."""
+    raw = PurePosixPath((filename or "upload").replace("\\", "/")).name
+    stem, ext = PurePosixPath(raw).stem, PurePosixPath(raw).suffix
+    if len(ext) > 10 or not ext.isascii() or not ext[1:].isalnum():  # not a real extension; checked later
+        stem, ext = raw, ""
+    return sanitize(stem, MAX_COMPONENT_BYTES - len(ext.encode())) + ext
+
+
 @router.post("/upload")
 async def upload(files: list[UploadFile], deps: DepsDep):
     folder = f"uploads/{date.today().isoformat()}"
     results = []
     for up in files:
-        name = sanitize(PurePosixPath((up.filename or "upload").replace("\\", "/")).name)
+        name = _upload_name(up.filename)
         rel = f"{folder}/{name}"
         try:
             if Path(name).suffix.lower() not in AUDIO_EXTS:
@@ -193,4 +202,7 @@ async def upload(files: list[UploadFile], deps: DepsDep):
             results.append({"ok": True, "path": rel, "file_id": res.file_id, "error": None})
         except AppError as exc:
             results.append({"ok": False, "path": rel, "file_id": None, "error": exc.body()})
+        except OSError as exc:  # disk full, permissions: this file fails, the others still count
+            err = AppError("upload_failed", f"Couldn't save {name}: {exc.strerror or exc}", 500, {"path": rel})
+            results.append({"ok": False, "path": rel, "file_id": None, "error": err.body()})
     return {"results": results}

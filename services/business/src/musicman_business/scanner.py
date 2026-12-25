@@ -13,7 +13,21 @@ from .tags.io import AUDIO_EXTS, TMP_SUFFIX, read_tags
 SCANNABLE = ("incoming", "music")
 
 
-def walk_audio(base: Path) -> dict[str, tuple[int, float]]:
+def _encodable(rel: str) -> bool:
+    try:
+        rel.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def shown_name(rel: str) -> str:
+    """A filename that isn't valid UTF-8, made printable for messages."""
+    return rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def walk_audio(base: Path, bad: list[str] | None = None) -> dict[str, tuple[int, float]]:
+    """Audio files under base by relative path. Names that aren't valid UTF-8 go to `bad` instead."""
     found: dict[str, tuple[int, float]] = {}
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
@@ -27,7 +41,12 @@ def walk_audio(base: Path) -> dict[str, tuple[int, float]]:
                 st = p.stat()
             except OSError:
                 continue
-            found[p.relative_to(base).as_posix()] = (st.st_size, st.st_mtime)
+            rel = p.relative_to(base).as_posix()
+            if not _encodable(rel):
+                if bad is not None:
+                    bad.append(shown_name(rel))
+                continue
+            found[rel] = (st.st_size, st.st_mtime)
     return found
 
 
@@ -40,10 +59,10 @@ def file_snapshot(path: Path) -> dict:
             "tags": tags.model_dump(exclude_defaults=True)}
 
 
-async def plan_scan(deps: Deps, root: str) -> list[str]:
-    """Reconcile the DB with disk and return the paths that need reading."""
+async def plan_scan(deps: Deps, root: str, bad: list[str] | None = None) -> list[str]:
+    """Reconcile the DB with disk and return the paths that need reading (unusable names go to `bad`)."""
     base = deps.roots.path(root)
-    on_disk = await asyncio.to_thread(walk_audio, base)
+    on_disk = await asyncio.to_thread(walk_audio, base, bad)
     known = await deps.data.index(root)
     await deps.data.reconcile(root, list(on_disk))
     return sorted(rel for rel, (size, mtime) in on_disk.items()
@@ -69,3 +88,8 @@ async def require_file(deps: Deps, rec: dict) -> Path:
         raise AppError("file_missing", "File no longer exists on disk", 404,
                        {"path": rec["rel_path"], "file_id": rec["id"]})
     return path
+
+
+async def bad_name(rel: str) -> ItemResult:
+    raise AppError("bad_filename", "This filename isn't valid UTF-8; rename the file and scan again", 422,
+                   {"path": rel})

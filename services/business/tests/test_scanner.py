@@ -102,3 +102,17 @@ def test_ready_false_when_root_missing(client, roots):
 def test_files_passthrough_404(client):
     r = client.get("/files/999")
     assert r.status_code == 404 and r.json()["error"]["kind"] == "not_found"
+
+
+def test_non_utf8_filename_is_a_row_error_and_scan_continues(client, roots, audio_samples, lines):
+    import os
+    good = _tagged(audio_samples, roots)
+    bad = os.path.join(os.fsencode(roots.path("incoming")), b"caf\xe9.mp3")
+    with open(bad, "wb") as fh:
+        fh.write(good.read_bytes())
+    r = client.post("/scan/incoming")
+    assert r.status_code == 200
+    out = lines(r)
+    assert out[-1]["done"] == 1 and out[-1]["failed"] == 1, out
+    assert "caf" in out[-1]["failures"][0]["path"] and "rename" in out[-1]["failures"][0]["message"].lower()
+    assert client.get("/files", params={"root": "incoming"}).json()["total"] == 1

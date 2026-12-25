@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from musicman_common.errors import AppError
 
 from ..deps import DepsDep
-from ..scanner import SCANNABLE, plan_scan, scan_one
+from ..scanner import SCANNABLE, bad_name, plan_scan, scan_one
 from ..streaming import stream_batch
 
 router = APIRouter()
@@ -12,5 +12,8 @@ router = APIRouter()
 async def scan(root: str, deps: DepsDep):
     if root not in SCANNABLE:
         raise AppError("invalid_root", "Only incoming and music can be scanned", 400)
-    todo = await plan_scan(deps, root)
-    return stream_batch(todo, lambda rel: scan_one(deps, root, rel), ident=lambda _: None)
+    bad: list[str] = []
+    todo = await plan_scan(deps, root, bad)
+    items = [(True, rel) for rel in todo] + [(False, rel) for rel in bad]
+    return stream_batch(items, lambda it: scan_one(deps, root, it[1]) if it[0] else bad_name(it[1]),
+                        ident=lambda _: None)

@@ -20,7 +20,7 @@ def _truncate_utf8(s: str, limit: int) -> str:
 
 def sanitize(component: str, limit: int = MAX_COMPONENT_BYTES) -> str:
     s = _ILLEGAL.sub("_", component or "")
-    s = s.strip().rstrip(". ").strip()
+    s = s.strip().strip(". ").strip()  # no leading dot: scans skip hidden folders and files
     s = _truncate_utf8(s, limit).rstrip(". ").strip()
     return s or "_"
 

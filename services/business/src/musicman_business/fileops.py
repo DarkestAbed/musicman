@@ -14,7 +14,7 @@ from pathlib import Path
 from musicman_common.errors import AppError
 
 from .paths import Roots
-from .tags.io import TMP_SUFFIX
+from .tags.io import TMP_SUFFIX, tmp_path_for
 
 SIDECAR_EXTS = (".lrc", ".cue", ".txt", ".nfo")
 CHUNK = 1024 * 1024
@@ -29,7 +29,7 @@ def file_hash(path: Path) -> str:
 
 
 def _tmp_for(dst: Path) -> Path:
-    return dst.with_name(f".{dst.name}{TMP_SUFFIX}")
+    return tmp_path_for(dst)
 
 
 def _check(src: Path, dst: Path) -> None:

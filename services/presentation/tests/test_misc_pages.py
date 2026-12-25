@@ -94,3 +94,15 @@ def test_upload_forwards_multipart(client, bus):
     body = route.calls[0].request.content
     assert b'filename="s.mp3"' in body and b"abc" in body
     assert "1 uploaded" in r.text and "Not a supported audio file" in r.text
+
+
+def test_upload_streams_files_instead_of_reading_them_whole(client, bus, monkeypatch):
+    from starlette.datastructures import UploadFile
+
+    async def no_read(self, size=-1):
+        raise AssertionError("upload read whole into memory")
+    monkeypatch.setattr(UploadFile, "read", no_read)
+    route = bus.post("/upload").mock(return_value=httpx.Response(200, json={"results": [
+        {"ok": True, "path": "uploads/2026-12-25/s.mp3", "file_id": 1, "error": None}]}))
+    r = client.post("/upload", files=[("files", ("s.mp3", io.BytesIO(b"abc" * 1000), "audio/mpeg"))])
+    assert r.status_code == 200 and b"abc" * 1000 in route.calls[0].request.content

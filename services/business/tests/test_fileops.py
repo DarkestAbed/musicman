@@ -137,3 +137,10 @@ def test_removed_destination_suffixes(roots):
     (base / "a (1).mp3").write_bytes(b"1")
     assert fileops.removed_destination(roots, "incoming", "x/a.mp3") == base / "a (2).mp3"
     assert fileops.removed_destination(roots, "music", "AA/b.flac") == roots.path("removed") / "music" / "AA" / "b.flac"
+
+
+def test_cross_mount_move_of_a_250_byte_name(two):
+    _, b, src = two
+    long = "x" * 246 + ".mp3"
+    dst = fileops.move(src, b / long, same_mount=False)
+    assert dst.is_file() and not src.exists() and _no_temps(b)

@@ -1,6 +1,7 @@
 """Read and write tags with mutagen. Three families: ID3 (MP3/WAV/AIFF), MP4 atoms, Vorbis comments; plus ASF."""
 import base64
 import os
+import secrets
 import shutil
 from pathlib import Path
 
@@ -37,6 +38,11 @@ AUDIO_EXTS = {".mp3", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".oga", ".opus", 
 TMP_SUFFIX = ".musicman-tmp"
 MB_UFID_OWNER = "http://musicbrainz.org"
 SEP = "; "
+
+
+def tmp_path_for(dst: Path) -> Path:
+    """A short hidden temp name next to dst: fits even when dst's own name is near the 255-byte limit."""
+    return dst.with_name(f".{secrets.token_hex(6)}{TMP_SUFFIX}")
 
 
 class UnsupportedFormat(AppError):
@@ -437,7 +443,7 @@ def write_tags(path: Path, fields: TagFields, cover: bytes | None = None) -> Non
     """
     fields = normalise(fields)
     changed = changed_groups(read_tags(path), fields)
-    tmp = path.with_name(f".{path.name}{TMP_SUFFIX}")
+    tmp = tmp_path_for(path)
     try:
         shutil.copy2(path, tmp)
         f = mutagen.File(tmp)

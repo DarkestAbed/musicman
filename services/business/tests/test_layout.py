@@ -76,3 +76,10 @@ def test_detect_compilations():
     recs.append({"id": 9, "tags": {"album": "Solo", "artist": "Q"}})
     recs.append({"id": 10, "tags": {"album": "Hits2", "artist": "X", "album_artist": "X"}})
     assert detect_compilations(recs) == {0, 1, 2}
+
+
+def test_leading_dots_never_make_hidden_folders():
+    p = library_rel_path(T(album_artist="Metallica", album="...And Justice for All", title=".Intro", track_no=1),
+                         ".mp3")
+    assert p == "Metallica/And Justice for All/01 - .Intro.mp3"  # the file name starts with the number
+    assert sanitize("...") == "_"

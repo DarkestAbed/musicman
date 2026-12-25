@@ -176,3 +176,9 @@ def test_artist_edit_replaces_multi_artist_values(audio_samples, name):
     write_tags(p, read_tags(p).model_copy(update={"artist": "NEW"}))
     t = read_tags(p)
     assert t.artist == "NEW" and t.artists == []
+
+
+def test_write_tags_on_a_250_byte_name(audio_samples):
+    p = audio_samples("x.mp3", as_name="t" * 246 + ".mp3")
+    write_tags(p, TagFields(title="long"))
+    assert read_tags(p).title == "long"

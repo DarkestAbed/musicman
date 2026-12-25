@@ -14,7 +14,8 @@ def register(rt, client):
     @rt("/upload", methods=["post"])
     async def upload(req):
         form = await req.form()
-        files = [("files", (f.filename, await f.read(), f.content_type or "application/octet-stream"))
+        # pass the spooled temp files through: httpx streams them, nothing is held whole in memory
+        files = [("files", (f.filename, f.file, f.content_type or "application/octet-stream"))
                  for f in form.getlist("files") if getattr(f, "filename", None)]
         if not files:
             return Span("Choose at least one file.", cls="row-failed")
