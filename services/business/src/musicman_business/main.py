@@ -11,9 +11,9 @@ from .config import Settings
 from .dataclient import DataClient
 from .deps import Deps
 from .paths import Roots
-from .routers import activity, files, scan
+from .routers import activity, duplicates, files, library, scan
 
-ROUTERS = [scan.router, files.router, activity.router]
+ROUTERS = [scan.router, files.router, activity.router, library.router, duplicates.router]
 
 
 def build_app(settings: Settings | None = None, data: DataClient | None = None):
