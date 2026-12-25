@@ -21,6 +21,25 @@ PAGES = [batch, incoming, removed, edit, library, duplicates, files, activity, u
 log = logging.getLogger("musicman.errors")
 
 
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _same_origin_only(app):
+    """No logins, so refuse changes requested by other sites' pages (browsers always send Origin then)."""
+    from urllib.parse import urlsplit
+
+    async def wrapped(scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            origin = headers.get("origin")
+            if origin and urlsplit(origin).netloc != headers.get("host"):
+                log.warning("refused cross-site request", extra={"origin": origin, "path": scope.get("path")})
+                resp = HTMLResponse("Refused: this request came from another site.", status_code=403)
+                return await resp(scope, receive, send)
+        await app(scope, receive, send)
+    return wrapped
+
+
 def _swallow_after_response(app):
     """Starlette re-raises an exception after its handler has answered; log it once and stop there."""
     async def wrapped(scope, receive, send):
@@ -85,5 +104,5 @@ def build_app(business_url: str | None = None, transport=None):
         await client.aclose()
 
     app = create_app("presentation", ready_check, lifespan=lifespan)
-    app.mount("/", _swallow_after_response(fh))
+    app.mount("/", _same_origin_only(_swallow_after_response(fh)))
     return app

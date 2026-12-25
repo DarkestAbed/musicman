@@ -8,7 +8,7 @@ mkdir -p "$T"/{incoming,music,removed,media,targets,data}
 PIDS=()
 cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
-fail() { echo "FAIL: $*" >&2; echo "--- logs"; tail -5 "$T"/*.log >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; echo "--- logs"; tail -n 5 "$T"/*.log >&2; exit 1; }
 
 DB_PATH="$T/data/m.db" uv run uvicorn --factory musicman_data.main:build_app --port 18001 >"$T/data.log" 2>&1 &
 PIDS+=($!)
@@ -34,7 +34,11 @@ ID=$(curl -fsS "http://127.0.0.1:18002/files?root=incoming" | jq '.items[0].id')
 curl -fsS -X POST http://127.0.0.1:18002/library/move -H 'content-type: application/json' \
   -d "{\"file_ids\": [$ID]}" | tail -1 | jq -e '.done == 1' >/dev/null || fail "move to library"
 [ -f "$T/music/Smoke Artist/Smoke Album/01 - Smoke Song.mp3" ] || fail "file not at library path"
-curl -fsS "http://127.0.0.1:18003/library" | grep -q "Smoke Song" || fail "library page lists file"
+curl -fsS "http://127.0.0.1:18003/library" | grep -q "Smoke Artist" || fail "library lists album artist"
+curl -fsS "http://127.0.0.1:18003/library?album_artist=Smoke+Artist" | grep -q "Smoke Album" \
+  || fail "library lists album"
+curl -fsS "http://127.0.0.1:18003/library?album_artist=Smoke+Artist&album=Smoke+Album" | grep -q "Smoke Song" \
+  || fail "library album lists track"
 curl -fsS -X POST http://127.0.0.1:18002/files/remove -H 'content-type: application/json' \
   -d "{\"file_ids\": [$ID]}" >/dev/null
 [ -f "$T/removed/music/Smoke Artist/Smoke Album/01 - Smoke Song.mp3" ] || fail "remove"

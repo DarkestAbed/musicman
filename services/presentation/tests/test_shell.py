@@ -96,3 +96,13 @@ def test_sse_streams_open_gauge(client, bus, nd):
     client.get(f"/batch/stream/{token}")
     assert seen == [1.0] and REGISTRY.get_sample_value("musicman_sse_streams_open") == 0.0
     assert "musicman_sse_streams_open" in client.get("/metrics").text
+
+
+def test_cross_site_posts_are_refused(client, bus):
+    route = bus.post("/fs/move").mock(return_value=httpx.Response(200, json={"ok": True}))
+    r = client.post("/files/move", data={"items": ["incoming|a.mp3"], "to_root": "music", "to_path": "x"},
+                    headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403 and not route.called
+    ok = client.post("/files/move", data={"items": ["incoming|a.mp3"], "to_root": "music", "to_path": "x"},
+                     headers={"Origin": "http://testserver"})
+    assert ok.status_code == 200 and route.called
