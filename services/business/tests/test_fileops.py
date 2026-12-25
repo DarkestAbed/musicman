@@ -144,3 +144,18 @@ def test_cross_mount_move_of_a_250_byte_name(two):
     long = "x" * 246 + ".mp3"
     dst = fileops.move(src, b / long, same_mount=False)
     assert dst.is_file() and not src.exists() and _no_temps(b)
+
+
+def test_sidecar_failure_after_track_moved_is_not_an_error(two, monkeypatch):
+    a, b, src = two
+    lrc = src.with_suffix(".lrc")
+    lrc.write_text("[00:01]la")
+    real = fileops._move_one
+
+    def flaky(s, d, same_mount):
+        if s.suffix == ".lrc":
+            raise AppError("move_failed", "boom", 500)
+        return real(s, d, same_mount)
+    monkeypatch.setattr(fileops, "_move_one", flaky)
+    dst = fileops.move(src, b / "x.mp3", same_mount=False)
+    assert dst.is_file() and not src.exists() and lrc.exists()

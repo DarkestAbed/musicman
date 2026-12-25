@@ -65,3 +65,19 @@ def test_index_excludes_missing(client, file_payload):
 
 def test_ready_true_when_db_open(client, file_payload):
     assert client.get("/ready").json() == {"status": "ready", "checks": {"db": True}}
+
+
+def test_patch_onto_a_missing_record_path_retires_it(client, file_payload):
+    stale = client.post("/files/upsert", json=[file_payload("AA/Al/01 - T.mp3", root="music")]).json()[0]
+    client.post("/files/reconcile", json={"root": "music", "present": []})
+    rec = client.post("/files/upsert", json=[file_payload()]).json()[0]
+    r = client.patch(f"/files/{rec['id']}", json={"root": "music", "rel_path": "AA/Al/01 - T.mp3"})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/files/{stale['id']}").status_code == 404
+
+
+def test_patch_onto_a_live_record_path_still_conflicts(client, file_payload):
+    client.post("/files/upsert", json=[file_payload("AA/Al/01 - T.mp3", root="music")])
+    rec = client.post("/files/upsert", json=[file_payload()]).json()[0]
+    r = client.patch(f"/files/{rec['id']}", json={"root": "music", "rel_path": "AA/Al/01 - T.mp3"})
+    assert r.status_code == 409

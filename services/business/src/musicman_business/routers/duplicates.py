@@ -10,6 +10,7 @@ from ..activity import record
 from ..deps import Deps, DepsDep
 from ..duplicates import find_duplicates, merge_fields
 from ..editing import save_tags
+from ..layout import library_rel_path
 from ..quality import label, quality_key, winner_reason
 from ..scanner import require_file
 from ..streaming import ItemResult, stream_batch
@@ -38,7 +39,7 @@ def rank(group: list[dict]) -> list[dict]:
 async def detect(deps: DepsDep):
     incoming = await deps.data.all_files(root="incoming")
     library = await deps.data.all_files(root="music")
-    groups = find_duplicates(incoming, [*incoming, *library])
+    groups = await asyncio.to_thread(find_duplicates, incoming, [*incoming, *library])
 
     async def handle(group: list[dict]) -> ItemResult:
         ranked = rank(group)
@@ -93,8 +94,15 @@ async def resolve(gid: int, body: Resolve, deps: DepsDep):
         raise AppError("already_resolved", "This duplicate group is already resolved", 409)
     records = {i: await deps.data.get_file(i) for i in ids}
     winner = records[body.winner_id]
-    losers = rank([r for i, r in records.items() if i != body.winner_id])
     win_path = await require_file(deps, winner)
+    losers = []  # only losers still on disk need removing; removed or vanished ones are already out of the way
+    for lo in rank([r for i, r in records.items() if i != body.winner_id]):
+        if lo["root"] == "removed":
+            continue
+        if not deps.roots.resolve(lo["root"], lo["rel_path"]).is_file():
+            await deps.data.patch_file(lo["id"], status="missing")
+            continue
+        losers.append(lo)
 
     if body.apply_merge:
         current = await asyncio.to_thread(read_tags, win_path)
@@ -112,6 +120,12 @@ async def resolve(gid: int, body: Resolve, deps: DepsDep):
             winner = await save_tags(deps, winner, TagFields(**(current.model_dump() | extra)), cover)
 
     takes_library_slot = winner["root"] == "incoming" and any(lo["root"] == "music" for lo in losers)
+    if takes_library_slot:  # refuse before anything is removed if the winner can't take the library slot
+        try:
+            library_rel_path(TagFields(**(winner.get("tags") or {})), win_path.suffix)
+        except AppError as exc:
+            exc.detail = {**(exc.detail or {}), "path": winner["rel_path"]}
+            raise
     for lo in losers:
         await remove_file(deps, lo)
     if takes_library_slot:

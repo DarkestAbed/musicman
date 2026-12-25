@@ -7,6 +7,7 @@
 """
 import errno
 import hashlib
+import logging
 import os
 import shutil
 from pathlib import Path
@@ -17,6 +18,7 @@ from .paths import Roots
 from .tags.io import TMP_SUFFIX, tmp_path_for
 
 SIDECAR_EXTS = (".lrc", ".cue", ".txt", ".nfo")
+log = logging.getLogger("musicman.fileops")
 CHUNK = 1024 * 1024
 
 
@@ -91,10 +93,13 @@ def move(src: Path, dst: Path, *, same_mount: bool) -> Path:
     """Move a file (and its sidecars) to dst. Never overwrites."""
     sidecars = _sidecars(src) if src.is_file() else []
     _move_one(src, dst, same_mount)
-    for sc in sidecars:
+    for sc in sidecars:  # the track has moved: a sidecar that can't follow stays put and is logged
         target = dst.with_suffix(sc.suffix)
         if not target.exists():
-            _move_one(sc, target, same_mount)
+            try:
+                _move_one(sc, target, same_mount)
+            except AppError as exc:
+                log.warning("sidecar left behind", extra={"path": str(sc), "error": exc.message})
     return dst
 
 

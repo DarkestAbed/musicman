@@ -89,3 +89,10 @@ def test_batch_set_album_artist(client, audio_samples, roots, lines):
     for fid in ids:
         rec = client.get(f"/files/{fid}").json()
         assert rec["tags"]["album_artist"] == "New AA" and rec["tags"]["title"].startswith("S")
+
+
+def test_editing_a_compilation_track_keeps_it_in_various_artists():
+    from musicman_business.editing import planned_library_path
+    rec = {"root": "music", "rel_path": "Various Artists/Greatest Hits/01 - Song.mp3"}
+    fields = T(title="Song", artist="P", album="Greatest Hits", track_no=1, genre="Pop")
+    assert planned_library_path(rec, fields, ".mp3") is None

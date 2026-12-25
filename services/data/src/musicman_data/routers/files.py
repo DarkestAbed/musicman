@@ -174,6 +174,11 @@ def patch_file(file_id: int, body: FilePatch) -> dict:
         tags = changes.get("tags", current["tags"])
         cols.update(_derived(info, tags))
         sets = ", ".join(f"{k} = :{k}" for k in cols)
+        if "root" in changes or "rel_path" in changes:
+            # a record for a file that vanished from this path gives way to the file now moving there
+            conn.execute("DELETE FROM files WHERE root = ? AND rel_path = ? AND status = 'missing' AND id != ?",
+                         (changes.get("root", current["root"]), changes.get("rel_path", current["rel_path"]),
+                          file_id))
         try:
             conn.execute(f"UPDATE files SET {sets}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
                          "WHERE id = :id", {**cols, "id": file_id})

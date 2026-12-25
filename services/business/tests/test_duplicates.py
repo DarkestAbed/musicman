@@ -86,3 +86,66 @@ def test_resolve_with_non_member_rejected(client, audio_samples, roots, lines):
     g = client.get("/duplicates").json()[0]
     r = client.post(f"/duplicates/{g['id']}/resolve", json={"winner_id": 999, "apply_merge": False})
     assert r.status_code == 400 and r.json()["error"]["kind"] == "not_a_member"
+
+
+def _group(client, lines):
+    lines(client.post("/duplicates/detect"))
+    g = client.get("/duplicates").json()[0]
+    winner = next(m["file_id"] for m in g["members"] if m["suggested_winner"])
+    loser = next(m["file_id"] for m in g["members"] if not m["suggested_winner"])
+    return g, winner, loser
+
+
+def test_resolve_skips_a_loser_already_removed(client, audio_samples, roots, lines):
+    _put(audio_samples, roots, "incoming", "a.mp3", "x_128.mp3")
+    _put(audio_samples, roots, "incoming", "b.mp3", "x.mp3")
+    client.post("/scan/incoming")
+    g, winner, loser = _group(client, lines)
+    lines(client.post("/files/remove", json={"file_ids": [loser]}))
+    r = client.post(f"/duplicates/{g['id']}/resolve", json={"winner_id": winner, "apply_merge": True})
+    assert r.status_code == 200, r.text
+    assert client.get("/duplicates").json() == []
+
+
+def test_resolve_skips_a_loser_missing_on_disk(client, audio_samples, roots, lines):
+    lo = _put(audio_samples, roots, "incoming", "a.mp3", "x_128.mp3")
+    _put(audio_samples, roots, "incoming", "b.mp3", "x.mp3")
+    client.post("/scan/incoming")
+    g, winner, _ = _group(client, lines)
+    lo.unlink()
+    r = client.post(f"/duplicates/{g['id']}/resolve", json={"winner_id": winner, "apply_merge": False})
+    assert r.status_code == 200, r.text
+    assert client.get("/duplicates").json() == []
+
+
+def test_resolve_checks_the_winner_fits_the_library_before_removing_anything(client, audio_samples, roots, lines):
+    rid = "11111111-1111-1111-1111-111111111111"
+    lib = _put(audio_samples, roots, "music", "AA/Al/01 - Song.mp3", "x_128.mp3", mb_recording_id=rid)
+    _put(audio_samples, roots, "incoming", "new.flac", "x.flac", album=None, mb_recording_id=rid)
+    client.post("/scan/music")
+    client.post("/scan/incoming")
+    g, winner, _ = _group(client, lines)
+    assert client.get(f"/files/{winner}").json()["root"] == "incoming"
+    r = client.post(f"/duplicates/{g['id']}/resolve", json={"winner_id": winner, "apply_merge": False})
+    assert r.status_code == 422 and r.json()["error"]["kind"] == "missing_tags"
+    assert lib.is_file()
+
+
+def test_find_duplicates_does_not_compare_every_pair(monkeypatch):
+    from musicman_business import duplicates
+    calls = 0
+    real = duplicates.same_track
+
+    def counting(a, b):
+        nonlocal calls
+        calls += 1
+        return real(a, b)
+    monkeypatch.setattr(duplicates, "same_track", counting)
+
+    def rec(i, root):
+        return {"id": i, "root": root, "status": "new", "info": {"duration": 200},
+                "tags": {"title": f"Song {i}", "artist": "A", "album": "Al"}}
+    incoming = [rec(i, "incoming") for i in range(300)]
+    library = [rec(i, "music") for i in range(1000, 4000)]
+    assert duplicates.find_duplicates(incoming, [*incoming, *library]) == []
+    assert calls < 3000

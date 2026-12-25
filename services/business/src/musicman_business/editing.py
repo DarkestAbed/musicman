@@ -6,7 +6,7 @@ from musicman_common.errors import AppError
 from . import fileops
 from .activity import record
 from .deps import Deps
-from .layout import library_rel_path
+from .layout import VARIOUS, library_rel_path
 from .scanner import file_snapshot, require_file
 from .tags.io import write_tags
 from .tags.model import TagFields
@@ -16,6 +16,8 @@ def planned_library_path(rec: dict, fields: TagFields, ext: str) -> str | None:
     """New rel path for a library file whose tags change its location, else None."""
     if rec["root"] != "music":
         return None
+    if not fields.album_artist and not fields.compilation and rec["rel_path"].startswith(f"{VARIOUS}/"):
+        fields = fields.model_copy(update={"compilation": True})  # filed as a compilation: it stays one
     rel = library_rel_path(fields, ext)
     return None if rel == rec["rel_path"] else rel
 

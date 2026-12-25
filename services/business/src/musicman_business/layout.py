@@ -61,12 +61,16 @@ def library_rel_path(t: TagFields, ext: str) -> str:
 
 
 def detect_compilations(records: list[dict]) -> set[int]:
-    """Albums with no album artist whose tracks have two or more different artists."""
-    by_album: dict[str, list[dict]] = defaultdict(list)
+    """Albums with no album artist whose tracks have two or more different artists.
+
+    An album is its title within one folder, so two unrelated "Greatest Hits" never merge.
+    """
+    by_album: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for r in records:
         tags = r.get("tags") or {}
         if tags.get("album") and not tags.get("album_artist"):
-            by_album[tags["album"].casefold()].append(r)
+            folder = r.get("rel_path", "").rpartition("/")[0]
+            by_album[(tags["album"].casefold(), folder)].append(r)
     out: set[int] = set()
     for recs in by_album.values():
         if len({(r["tags"].get("artist") or "").casefold() for r in recs}) >= 2:

@@ -83,3 +83,10 @@ def test_leading_dots_never_make_hidden_folders():
                          ".mp3")
     assert p == "Metallica/And Justice for All/01 - .Intro.mp3"  # the file name starts with the number
     assert sanitize("...") == "_"
+
+
+def test_compilations_are_detected_per_folder():
+    def r(i, folder, artist):
+        return {"id": i, "rel_path": f"{folder}/{i}.mp3", "tags": {"album": "Greatest Hits", "artist": artist}}
+    assert detect_compilations([r(1, "x", "Queen"), r(2, "y", "ABBA")]) == set()
+    assert detect_compilations([r(1, "x", "Queen"), r(2, "x", "ABBA")]) == {1, 2}

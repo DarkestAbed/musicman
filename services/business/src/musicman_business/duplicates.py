@@ -41,8 +41,26 @@ def same_track(a: dict, b: dict) -> bool:
     return keys[0] == keys[1]
 
 
+def _keys(r: dict) -> list[tuple]:
+    """Index keys: two records can only be the same track if they share one of these."""
+    t = r.get("tags") or {}
+    out = []
+    if t.get("mb_recording_id"):
+        out.append(("mb", t["mb_recording_id"]))
+    if r.get("acoustid_id"):
+        out.append(("acoustid", r["acoustid_id"]))
+    k = (normalise(t.get("title")), normalise(t.get("artist") or t.get("album_artist")), normalise(t.get("album")))
+    if all(k):
+        out.append(("tags", *k))
+    return out
+
+
 def find_duplicates(candidates: list[dict], pool: list[dict]) -> list[list[dict]]:
-    """Groups (each with at least one candidate) of records that are the same track."""
+    """Groups (each with at least one candidate) of records that are the same track.
+
+    Blocking work (tens of thousands of records): call in a thread. Records are indexed by recording ID,
+    AcoustID and normalised tags, so only records sharing a key are compared.
+    """
     everyone = {r["id"]: r for r in [*pool, *candidates] if r.get("status") not in INACTIVE}
     parent = {i: i for i in everyone}
 
@@ -52,10 +70,15 @@ def find_duplicates(candidates: list[dict], pool: list[dict]) -> list[list[dict]
             i = parent[i]
         return i
 
+    index: dict[tuple, list[int]] = {}
+    for i, r in everyone.items():
+        for k in _keys(r):
+            index.setdefault(k, []).append(i)
     cand_ids = [r["id"] for r in candidates if r["id"] in everyone]
     for cid in cand_ids:
-        for oid, other in everyone.items():
-            if oid != cid and same_track(everyone[cid], other):
+        others = {oid for k in _keys(everyone[cid]) for oid in index.get(k, ())}
+        for oid in others:
+            if oid != cid and same_track(everyone[cid], everyone[oid]):
                 parent[find(oid)] = find(cid)
     groups: dict[int, list[dict]] = {}
     for i, r in everyone.items():
