@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from musicman_common.errors import AppError
 from pydantic import BaseModel
 
-from .. import fileops
+from .. import fileops, reorganise
 from ..activity import record
 from ..deps import Deps, DepsDep
 from ..layout import detect_compilations, library_rel_path
@@ -18,6 +18,11 @@ router = APIRouter()
 
 class FileIds(BaseModel):
     file_ids: list[int]
+
+
+class Scope(BaseModel):
+    album_artist: str | None = None
+    album: str | None = None
 
 
 async def find_record(deps: Deps, root: str, rel: str) -> dict | None:
@@ -125,3 +130,35 @@ async def restore(file_id: int, deps: DepsDep):
     await record(deps.data, "restore", "ok", file_id, f"removed/{rec['rel_path']}", label)
     fileops.prune_empty_dirs(src.parent, deps.roots.path("removed"))
     return out
+
+
+@router.post("/library/reorganise/preview")
+async def reorganise_preview(body: Scope, deps: DepsDep):
+    return await reorganise.plan(deps, body.album_artist, body.album)
+
+
+@router.post("/library/reorganise")
+async def reorganise_run(body: Scope, deps: DepsDep):
+    p = await reorganise.plan(deps, body.album_artist, body.album)
+    work = [("move", m) for m in p["moves"]] + [("collision", c) for c in p["collisions"]]
+
+    async def handle(item) -> ItemResult:
+        kind, m = item
+        rec = await deps.data.get_file(m["file_id"])
+        if kind == "collision":
+            await flag_clash(deps, rec, "music", m["to"])
+            await deps.data.patch_file(rec["id"], status="library")
+            raise AppError("duplicate", f"{m['to']} is already taken; see Duplicates", 409, {"path": m["path"]})
+        src = await require_file(deps, rec)
+        dst = deps.roots.resolve("music", m["to"])
+        try:
+            await asyncio.to_thread(fileops.move, src, dst, same_mount=True)
+        except AppError as exc:
+            await record(deps.data, "reorganise", "failed", rec["id"], f"music/{m['from']}", f"music/{m['to']}",
+                         exc.message)
+            raise
+        await deps.data.patch_file(rec["id"], rel_path=m["to"])
+        await record(deps.data, "reorganise", "ok", rec["id"], f"music/{m['from']}", f"music/{m['to']}")
+        fileops.prune_empty_dirs(src.parent, deps.roots.path("music"))
+        return ItemResult(rec["id"], m["from"], f"Moved to {m['to']}")
+    return stream_batch(work, handle, ident=lambda it: it[1]["file_id"])

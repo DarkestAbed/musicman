@@ -12,10 +12,10 @@ from .dataclient import DataClient
 from .deps import Deps
 from .enrich.service import Enricher
 from .paths import Roots
-from .routers import activity, duplicates, enrich, files, library, scan
+from .routers import activity, duplicates, enrich, files, fs, library, scan
 
 ROUTERS = [scan.router, files.router, activity.router, library.router, duplicates.router,
-           enrich.router]
+           enrich.router, fs.router]
 
 
 def build_app(settings: Settings | None = None, data: DataClient | None = None, enricher=None):
