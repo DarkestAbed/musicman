@@ -29,7 +29,26 @@ th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8883;
 progress { width: 100%; }
 """
 
-HEADERS = (Script(src=SSE_EXT), Style(CSS))
+# htmx doesn't swap 4xx/5xx answers or report lost connections by itself: show them in the banner area.
+ERRORS_JS = """
+function mmShowError(html, text) {
+  const el = document.getElementById("errors");
+  if (!el) return;
+  if (html) { el.innerHTML = html; return; }
+  el.innerHTML = '<div class="error-banner" role="alert"><strong></strong></div>';
+  el.querySelector("strong").textContent = text;
+}
+document.addEventListener("htmx:responseError", (e) => {
+  const body = e.detail.xhr.responseText || "";
+  if (body.includes("error-banner")) mmShowError(body, null);
+  else mmShowError(null, "The server answered " + e.detail.xhr.status + ". Check the logs.");
+});
+document.addEventListener("htmx:sendError", () => {
+  mmShowError(null, "Couldn't reach musicman. Is the server running and are you on the home network?");
+});
+"""
+
+HEADERS = (Script(src=SSE_EXT), Script(ERRORS_JS), Style(CSS))
 
 
 def Spinner():

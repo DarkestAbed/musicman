@@ -2,7 +2,8 @@
 within 3 seconds."""
 import re
 
-from .tags.model import TagFields
+from .quality import quality_key, winner_reason
+from .tags.model import AudioInfo, TagFields
 
 DURATION_TOLERANCE = 3.0
 INACTIVE = {"missing", "removed"}
@@ -101,4 +102,31 @@ def merge_fields(winner: TagFields, losers: list[TagFields]) -> dict:
             if v not in (None, ""):
                 out[name] = v
                 break
+    return out
+
+
+def candidate(r: dict) -> tuple[AudioInfo, TagFields, bool]:
+    info = AudioInfo(**r["info"]) if r.get("info") else AudioInfo(format="", codec="", lossless=False)
+    return info, TagFields(**(r.get("tags") or {})), info.has_cover
+
+
+def rank(group: list[dict]) -> list[dict]:
+    return sorted(group, key=lambda r: quality_key(*candidate(r)), reverse=True)
+
+
+def ranked_members(group: list[dict]) -> list[dict]:
+    """Group members for the data service, best first, with the suggested winner and why."""
+    ranked = rank(group)
+    members = [{"file_id": ranked[0]["id"], "suggested_winner": True,
+                "reason": winner_reason(candidate(ranked[0]), candidate(ranked[1]))}]
+    return members + [{"file_id": r["id"], "suggested_winner": False, "reason": ""} for r in ranked[1:]]
+
+
+def merge_preview(member: dict, others: list[dict]) -> list[str]:
+    """What keeping this member with "copy missing tags" would add to it (from the scanned tags)."""
+    _, tags, has_cover = candidate(member)
+    ranked = rank(others)
+    out = list(merge_fields(tags, [candidate(o)[1] for o in ranked]))
+    if not has_cover and any(candidate(o)[2] for o in ranked):
+        out.append("cover")
     return out

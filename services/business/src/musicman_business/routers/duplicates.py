@@ -8,14 +8,15 @@ from pydantic import BaseModel
 from .. import fileops
 from ..activity import record
 from ..deps import Deps, DepsDep
-from ..duplicates import find_duplicates, merge_fields
+from ..duplicates import candidate as _cand
+from ..duplicates import find_duplicates, merge_fields, merge_preview, rank, ranked_members
 from ..editing import save_tags
 from ..layout import library_rel_path
-from ..quality import label, quality_key, winner_reason
+from ..quality import label, quality_key
 from ..scanner import require_file
 from ..streaming import ItemResult, stream_batch
 from ..tags.io import read_cover, read_tags
-from ..tags.model import AudioInfo, TagFields
+from ..tags.model import TagFields
 from .library import move_to_library, remove_file
 
 router = APIRouter()
@@ -24,15 +25,6 @@ router = APIRouter()
 class Resolve(BaseModel):
     winner_id: int
     apply_merge: bool = True
-
-
-def _cand(r: dict) -> tuple[AudioInfo, TagFields, bool]:
-    info = AudioInfo(**r["info"]) if r.get("info") else AudioInfo(format="", codec="", lossless=False)
-    return info, TagFields(**(r.get("tags") or {})), info.has_cover
-
-
-def rank(group: list[dict]) -> list[dict]:
-    return sorted(group, key=lambda r: quality_key(*_cand(r)), reverse=True)
 
 
 @router.post("/duplicates/detect")
@@ -44,10 +36,7 @@ async def detect(deps: DepsDep):
     async def handle(group: list[dict]) -> ItemResult:
         ranked = rank(group)
         best = ranked[0]
-        members = [{"file_id": best["id"], "suggested_winner": True,
-                    "reason": winner_reason(_cand(best), _cand(ranked[1]))}]
-        members += [{"file_id": r["id"], "suggested_winner": False, "reason": ""} for r in ranked[1:]]
-        g = await deps.data.add_group(members)
+        g = await deps.data.add_group(ranked_members(group))
         for r in group:
             if r["root"] == "incoming":
                 await deps.data.patch_file(r["id"], status="duplicate")
@@ -76,6 +65,7 @@ async def _expand(deps: Deps, group: dict) -> dict:
     hashes = [m.pop("hash") for m in members]
     for i, m in enumerate(members):
         m["exact_copy"] = hashes[i] is not None and hashes.count(hashes[i]) > 1
+        m["merge_preview"] = merge_preview(m["file"], [o["file"] for o in members if o is not m])
     return {**group, "members": members}
 
 

@@ -84,3 +84,14 @@ def test_remove_missing_file_row_error(client, audio_samples, roots, lines):
     out = lines(client.post("/files/remove", json={"file_ids": [fid]}))
     assert out[0]["error"]["kind"] == "file_missing"
     assert client.get(f"/files/{fid}").json()["status"] == "missing"
+
+
+def test_clash_group_has_a_suggested_winner(client, audio_samples, roots, lines):
+    lib = audio_samples("x_128.mp3", dest_dir=roots.path("music"), as_name="AA/Al/01 - Song.mp3")
+    write_tags(lib, TagFields(**GOOD))
+    client.post("/scan/music")
+    fid, _ = _incoming(client, audio_samples, roots, name="x.mp3", rel="x.mp3")
+    lines(client.post("/library/move", json={"file_ids": [fid]}))
+    members = client.get("/duplicates").json()[0]["members"]
+    winner = [m for m in members if m["suggested_winner"]]
+    assert [m["file_id"] for m in winner] == [fid] and winner[0]["reason"]

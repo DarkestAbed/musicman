@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from .. import fileops, reorganise
 from ..activity import record
+from ..duplicates import ranked_members
 from ..deps import Deps, DepsDep
 from ..layout import detect_compilations, library_rel_path
 from ..scanner import require_file, scan_one
@@ -34,7 +35,7 @@ async def flag_clash(deps: Deps, rec: dict, root: str, rel: str) -> None:
     other = await find_record(deps, root, rel)
     if other is None:
         other = await deps.data.get_file((await scan_one(deps, root, rel)).file_id)
-    await deps.data.add_group([{"file_id": rec["id"]}, {"file_id": other["id"]}])
+    await deps.data.add_group(ranked_members([rec, other]))
     await deps.data.patch_file(rec["id"], status="duplicate")
 
 

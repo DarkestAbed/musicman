@@ -149,3 +149,13 @@ def test_find_duplicates_does_not_compare_every_pair(monkeypatch):
     library = [rec(i, "music") for i in range(1000, 4000)]
     assert duplicates.find_duplicates(incoming, [*incoming, *library]) == []
     assert calls < 3000
+
+
+def test_groups_show_what_each_member_would_gain_from_a_merge(client, audio_samples, roots, lines):
+    _put(audio_samples, roots, "incoming", "a.mp3", "x_128.mp3", cover=PNG, genre="Rock")
+    _put(audio_samples, roots, "incoming", "b.mp3", "x.mp3")
+    client.post("/scan/incoming")
+    lines(client.post("/duplicates/detect"))
+    members = {m["file"]["rel_path"]: m for m in client.get("/duplicates").json()[0]["members"]}
+    assert members["b.mp3"]["merge_preview"] == ["genre", "cover"]
+    assert members["a.mp3"]["merge_preview"] == []

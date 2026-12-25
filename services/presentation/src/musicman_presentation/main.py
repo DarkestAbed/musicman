@@ -2,12 +2,14 @@
 
 Run with: uvicorn --factory musicman_presentation.main:build_app
 """
+import logging
 import os
 from contextlib import asynccontextmanager
 
 from fasthtml.common import FastHTML, RedirectResponse, to_xml
 from musicman_common.app import create_app
 from musicman_common.errors import AppError
+from musicman_common.requestid import get_request_id
 from starlette.responses import HTMLResponse
 
 from .client import BusinessClient
@@ -16,6 +18,26 @@ from .components.layout import HEADERS, Page
 from .pages import activity, batch, duplicates, edit, files, incoming, library, removed, upload
 
 PAGES = [batch, incoming, removed, edit, library, duplicates, files, activity, upload]
+log = logging.getLogger("musicman.errors")
+
+
+def _swallow_after_response(app):
+    """Starlette re-raises an exception after its handler has answered; log it once and stop there."""
+    async def wrapped(scope, receive, send):
+        done = False
+
+        async def tracking(message):
+            nonlocal done
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                done = True
+            await send(message)
+        try:
+            await app(scope, receive, tracking)
+        except Exception:
+            if not done:
+                raise
+            log.exception("unhandled error (shown to the user as a banner)")
+    return wrapped
 
 
 def _full_page(fh: FastHTML, title: str, *content) -> str:
@@ -36,8 +58,15 @@ def build_app(business_url: str | None = None, transport=None):
             return HTMLResponse(to_xml(body), headers={"HX-Retarget": "#errors", "HX-Reswap": "innerHTML"})
         return HTMLResponse(_full_page(fh, "Error", body), status_code=exc.status)
 
-    fh = FastHTML(htmx4=False, hdrs=HEADERS, exception_handlers={AppError: app_error}, secret_key="musicman",
-                  key_fname=None)
+    async def unexpected(req, exc: Exception):
+        body = ErrorBanner({"message": "Something went wrong on this page. Check the logs with the request ID.",
+                            "request_id": get_request_id()})
+        if req.headers.get("HX-Request"):
+            return HTMLResponse(to_xml(body), headers={"HX-Retarget": "#errors", "HX-Reswap": "innerHTML"})
+        return HTMLResponse(_full_page(fh, "Error", body), status_code=500)
+
+    fh = FastHTML(htmx4=False, hdrs=HEADERS, exception_handlers={AppError: app_error, Exception: unexpected},
+                  secret_key="musicman", key_fname=None)
     rt = fh.route
 
     @rt("/")
@@ -56,5 +85,5 @@ def build_app(business_url: str | None = None, transport=None):
         await client.aclose()
 
     app = create_app("presentation", ready_check, lifespan=lifespan)
-    app.mount("/", fh)
+    app.mount("/", _swallow_after_response(fh))
     return app
