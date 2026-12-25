@@ -7,8 +7,8 @@ from pydantic import BaseModel
 
 from .. import fileops, reorganise
 from ..activity import record
-from ..duplicates import ranked_members
 from ..deps import Deps, DepsDep
+from ..duplicates import ranked_members
 from ..layout import detect_compilations, library_rel_path
 from ..scanner import require_file, scan_one
 from ..streaming import ItemResult, stream_batch

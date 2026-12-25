@@ -1,5 +1,4 @@
 from fasthtml.common import H1, H3, Button, Div, Form, Input, Label, P, Small, Span, Strong
-
 from musicman_common.errors import AppError
 
 from ..components.layout import Page, Spinner
