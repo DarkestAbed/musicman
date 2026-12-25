@@ -1,0 +1,71 @@
+"""Scan incoming/ or Music/: read only new or changed files (by size + mtime)."""
+import asyncio
+import os
+from pathlib import Path
+
+from musicman_common.errors import AppError
+
+from .deps import Deps
+from .streaming import ItemResult
+from .tags.info import read_info
+from .tags.io import AUDIO_EXTS, TMP_SUFFIX, read_tags
+
+SCANNABLE = ("incoming", "music")
+
+
+def walk_audio(base: Path) -> dict[str, tuple[int, float]]:
+    found: dict[str, tuple[int, float]] = {}
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if name.endswith(TMP_SUFFIX) or name.startswith("."):
+                continue
+            if Path(name).suffix.lower() not in AUDIO_EXTS:
+                continue
+            p = Path(dirpath) / name
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            found[p.relative_to(base).as_posix()] = (st.st_size, st.st_mtime)
+    return found
+
+
+def file_snapshot(path: Path) -> dict:
+    """Everything the DB stores about a file on disk (blocking: call in a thread)."""
+    st = path.stat()
+    info = read_info(path)
+    tags = read_tags(path)
+    return {"size": st.st_size, "mtime": st.st_mtime, "info": info.model_dump(),
+            "tags": tags.model_dump(exclude_defaults=True)}
+
+
+async def plan_scan(deps: Deps, root: str) -> list[str]:
+    """Reconcile the DB with disk and return the paths that need reading."""
+    base = deps.roots.path(root)
+    on_disk = await asyncio.to_thread(walk_audio, base)
+    known = await deps.data.index(root)
+    await deps.data.reconcile(root, list(on_disk))
+    return sorted(rel for rel, (size, mtime) in on_disk.items()
+                  if known.get(rel) is None or known[rel][0] != size or known[rel][1] != mtime)
+
+
+async def scan_one(deps: Deps, root: str, rel: str) -> ItemResult:
+    path = deps.roots.resolve(root, rel)
+    try:
+        snap = await asyncio.to_thread(file_snapshot, path)
+    except AppError as exc:
+        exc.detail = {**(exc.detail or {}), "path": rel}
+        raise
+    status = "library" if root == "music" else None
+    rec = (await deps.data.upsert_files([{"root": root, "rel_path": rel, "status": status, **snap}]))[0]
+    return ItemResult(rec["id"], rel, "Read")
+
+
+async def require_file(deps: Deps, rec: dict) -> Path:
+    path = deps.roots.resolve(rec["root"], rec["rel_path"])
+    if not path.is_file():
+        await deps.data.patch_file(rec["id"], status="missing")
+        raise AppError("file_missing", "File no longer exists on disk", 404,
+                       {"path": rec["rel_path"], "file_id": rec["id"]})
+    return path

@@ -4,13 +4,45 @@ from musicman_business.paths import Roots
 
 
 @pytest.fixture
-def roots(tmp_path):
+def settings(tmp_path):
     for d in ("incoming", "music", "removed", "media", "targets"):
         (tmp_path / d).mkdir()
-    s = Settings(incoming_dir=tmp_path / "incoming", music_dir=tmp_path / "music",
-                 removed_dir=tmp_path / "removed", media_dir=tmp_path / "media",
-                 targets_dir=tmp_path / "targets", mb_contact="test@example.invalid")
-    return Roots(s)
+    return Settings(incoming_dir=tmp_path / "incoming", music_dir=tmp_path / "music",
+                    removed_dir=tmp_path / "removed", media_dir=tmp_path / "media",
+                    targets_dir=tmp_path / "targets", mb_contact="test@example.invalid")
+
+
+@pytest.fixture
+def roots(settings):
+    return Roots(settings)
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    """A real data service, in-process, on a temp SQLite file."""
+    import httpx
+    from musicman_business.dataclient import DataClient
+    from musicman_data.main import build_app as build_data
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "data.db"))
+    return DataClient("http://data", transport=httpx.ASGITransport(app=build_data()))
+
+
+@pytest.fixture
+def client(settings, data):
+    from fastapi.testclient import TestClient
+    from musicman_business.main import build_app
+    with TestClient(build_app(settings=settings, data=data), raise_server_exceptions=False) as c:
+        yield c
+
+
+def ndjson(response):
+    import json
+    return [json.loads(x) for x in response.text.splitlines() if x.strip()]
+
+
+@pytest.fixture
+def lines():
+    return ndjson
 
 
 _SAMPLES = {
