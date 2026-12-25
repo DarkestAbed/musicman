@@ -19,6 +19,11 @@ class EnrichBody(BaseModel):
     file_ids: list[int]
 
 
+class Pick(BaseModel):
+    suggestion_id: int
+    index: int
+
+
 class ApplyRelease(BaseModel):
     file_ids: list[int]
     release_id: str
@@ -34,13 +39,13 @@ async def _load(deps: Deps, ids: list[int]) -> dict[int, dict]:
     return out
 
 
-async def _store_album(deps: Deps, rec: dict, release, track, candidates) -> ItemResult:
+async def _store_album(deps: Deps, rec: dict, release, track, candidates, file_ids: list[int]) -> ItemResult:
     if track is None:
         raise AppError("unmatched_track", "Couldn't match this file to a track on the album; pick it by hand", 422,
                        {"path": rec["rel_path"]})
-    cands = [{**c, "selected": c["id"] == release.id} for c in candidates] or \
+    cands = [{**c, "selected": c["id"] == release.id, "file_ids": file_ids} for c in candidates] or \
         [{"id": release.id, "title": release.title, "artist": release.artist, "date": release.date,
-          "selected": True}]
+          "selected": True, "file_ids": file_ids}]
     await deps.data.add_suggestion(rec["id"], "musicbrainz", fields_from_track(release, track), cands)
     return ItemResult(rec["id"], rec["rel_path"], f"Matched to {release.title} – track {track.position}")
 
@@ -65,7 +70,8 @@ async def enrich(body: EnrichBody, deps: DepsDep):
             if gi not in pending:
                 pending[gi] = asyncio.ensure_future(enr.album_match(groups[gi]))
             release, candidates, mapping = await pending[gi]
-            return await _store_album(deps, rec, release, mapping.get(fid), candidates)
+            return await _store_album(deps, rec, release, mapping.get(fid), candidates,
+                                      [r["id"] for r in groups[gi]])
         source, cands, acoustid_id = await enr.single_match(rec, path)
         if acoustid_id:
             await deps.data.patch_file(fid, acoustid_id=acoustid_id)
@@ -92,7 +98,20 @@ async def apply_release(body: ApplyRelease, deps: DepsDep):
             continue
         old = [s for s in await deps.data.list_suggestions(rec["id"]) if s["source"] == "musicbrainz"]
         cands = old[0]["candidates"] if old and old[0]["candidates"] else []
-        cands = [{**c, "selected": c.get("id") == release.id} for c in cands]
+        cands = [{**c, "selected": c.get("id") == release.id,
+                  "file_ids": c.get("file_ids") or [r["id"] for r in records]} for c in cands]
         await deps.data.add_suggestion(rec["id"], "musicbrainz", fields_from_track(release, track), cands)
         mapped += 1
     return {"release_id": release.id, "mapped": mapped, "unmatched": unmatched}
+
+
+@router.post("/enrich/pick")
+async def pick(body: Pick, deps: DepsDep):
+    """Switch a single-file suggestion to another of its track candidates."""
+    sug = await deps.data.get_suggestion(body.suggestion_id)
+    cands = sug.get("candidates") or []
+    if not 0 <= body.index < len(cands) or "fields" not in cands[body.index]:
+        raise AppError("invalid_request", "No such candidate for this suggestion", 422)
+    await deps.data.add_suggestion(sug["file_id"], sug["source"], cands[body.index]["fields"],
+                                   [{**c, "selected": i == body.index} for i, c in enumerate(cands)])
+    return {"ok": True}

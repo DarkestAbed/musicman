@@ -24,7 +24,7 @@ from starlette.responses import HTMLResponse
 
 from ..components.layout import Page, Spinner
 from ..components.tables import quality_label
-from ..components.tagform import FIELDS, best_suggestion_values, fields_from_form
+from ..components.tagform import FIELDS, MB_FIELDS, best_suggestion_values, fields_from_form
 
 
 def _ids(req) -> list[int]:
@@ -39,7 +39,7 @@ def single_view(view: dict):
     rec, current, sugs = view["file"], view["current"], view["suggestions"]
     suggested = best_suggestion_values(sugs)
     rows = []
-    for name, label in FIELDS:
+    for name, label in [*FIELDS, *MB_FIELDS]:
         cur, sug = current.get(name), suggested.get(name)
         value = sug if sug not in (None, "") else cur
         rows.append(Tr(cls="changed" if sug not in (None, "") and sug != cur else "")(
@@ -48,12 +48,23 @@ def single_view(view: dict):
             Td(Input(name=name, id=name, value="" if value is None else str(value)))))
     online = next((s for s in sugs if s["source"] in ("musicbrainz", "acoustid")), None)
     picker = None
-    if online and online.get("candidates") and online["candidates"][0].get("id"):
+    cands = (online or {}).get("candidates") or []
+    if cands and cands[0].get("id"):
+        group = next((c.get("file_ids") for c in cands if c.get("file_ids")), None) or [rec["id"]]
         picker = Form(hx_post="/edit/apply-release", hx_trigger="change")(
-            H3("Album match"), Hidden(name="ids", value=str(rec["id"])),
+            H3("Album match"), Small(f" applies to all {len(group)} files of this album", cls="muted"),
+            Hidden(name="ids", value=",".join(str(i) for i in group)),
             *[Div(Label(Input(type="radio", name="release_id", value=c["id"], checked=c.get("selected")),
                         f" {c.get('title')} — {c.get('artist')} ({c.get('date') or '?'})",
-                        Small(f" score {c.get('score')}", cls="muted"))) for c in online["candidates"]])
+                        Small(f" score {c.get('score')}", cls="muted"))) for c in cands])
+    elif len(cands) > 1:
+        chosen = next((i for i, c in enumerate(cands) if c.get("selected")), 0)
+        picker = Form(hx_post=f"/edit/{rec['id']}/pick", hx_trigger="change")(
+            H3("Track match"), Hidden(name="suggestion_id", value=str(online["id"])),
+            *[Div(Label(Input(type="radio", name="index", value=str(i), checked=i == chosen),
+                        " {artist} — {title} ({album})".format(**{"artist": "?", "title": "?", "album": "?",
+                                                                 **c.get("fields", {})}),
+                        Small(f" score {c.get('score')}", cls="muted"))) for i, c in enumerate(cands)])
     cover = None
     cover_sug = next((s for s in sugs if (s.get("fields") or {}).get("cover_url")), None)
     if cover_sug:
@@ -66,6 +77,30 @@ def single_view(view: dict):
         cover, Div(cls="actions")(Button("Save tags"), Spinner()))
     return Div(P(Strong(rec["rel_path"]), " · ", quality_label(rec.get("info")), " · ", rec["root"],
                  cls="muted"), picker, form, Div(id="result"))
+
+
+REVIEW = ("artist", "title", "album", "track_no")
+
+
+def _summary(values: dict) -> str:
+    return " · ".join(str(values.get(k)) for k in REVIEW if values.get(k) not in (None, "")) or "—"
+
+
+def batch_review(views: list[dict]):
+    """Each file's current tags next to what the suggestions would make them."""
+    rows, pending = [], False
+    for v in views:
+        sug = best_suggestion_values(v["suggestions"])
+        pending = pending or bool(v["suggestions"])
+        after = {**v["current"], **sug}
+        rows.append(Tr(cls="changed" if sug else "")(
+            Td(A(v["file"]["rel_path"], href=f"/edit?ids={v['file']['id']}")), Td(_summary(v["current"]),
+            cls="muted"), Td(_summary(after) if sug else "no suggestion")))
+    accept = Form(hx_post="/batch/start", hx_target="#batch")(
+        *[Hidden(name="ids", value=str(v["file"]["id"])) for v in views if v["suggestions"]],
+        Hidden(name="action", value="accept"), Button("Accept all suggestions")) if pending else None
+    return Div(H3("Review suggestions"),
+               Table(Thead(Tr(Th("File"), Th("Now"), Th("After accepting"))), Tbody(*rows)), accept)
 
 
 def batch_view(records: list[dict]):
@@ -89,8 +124,9 @@ def register(rt, client):
         if len(ids) == 1:
             view = await client.get(f"/files/{ids[0]}/edit")
             return Page("Edit", H1("Edit tags"), single_view(view))
-        records = [await client.get(f"/files/{i}") for i in ids]
-        return Page("Edit", H1("Edit tags"), *batch_view(records))
+        views = [await client.get(f"/files/{i}/edit") for i in ids]
+        records = [v["file"] | {"tags": v["current"]} for v in views]
+        return Page("Edit", H1("Edit tags"), batch_review(views), *batch_view(records))
 
     @rt("/edit/{file_id}/save", methods=["post"])
     async def save(file_id: int, req):
@@ -111,14 +147,19 @@ def register(rt, client):
                         Button("Confirm and save")))
             view = await client.get(f"/files/{file_id}/edit")
         base = (view or {}).get("current") or rec.get("tags") or {}
-        online = best_suggestion_values([s for s in (view or {}).get("suggestions", [])
-                                         if s["source"] in ("musicbrainz", "acoustid")])
-        fields = fields_from_form(form, base | {k: v for k, v in online.items() if k.startswith("mb_")})
+        fields = fields_from_form(form, base)
         accepted = [s["id"] for s in (view or {}).get("suggestions", [])]
         cover = form.get("use_cover")
         out = await client.put(f"/files/{file_id}/tags", {"fields": fields, "accepted_suggestion_ids": accepted,
                                                            "cover_from": f"suggestion:{cover}" if cover else None})
         return Span(f"Saved. File is at {out['root']}/{out['rel_path']}", cls="row-ok")
+
+    @rt("/edit/{file_id}/pick", methods=["post"])
+    async def pick(file_id: int, req):
+        form = await req.form()
+        await client.post("/enrich/pick", {"suggestion_id": int(form.get("suggestion_id") or 0),
+                                           "index": int(form.get("index") or 0)})
+        return HTMLResponse("", headers={"HX-Refresh": "true"})
 
     @rt("/edit/apply-release", methods=["post"])
     async def apply_release(req):

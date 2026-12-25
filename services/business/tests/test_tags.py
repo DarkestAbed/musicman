@@ -75,8 +75,8 @@ def test_id3_latin1_multivalue_read_and_utf8_write(audio_samples):
     t.save(p, v2_version=4)
     r = read_tags(p)
     assert r.artists == ["Björk", "Thom"] and r.artist == "Björk; Thom"
-    write_tags(p, r)
-    assert ID3(p)["TPE1"].encoding == 3
+    write_tags(p, r.model_copy(update={"artist": "Björk; Thom; X", "artists": []}))
+    assert ID3(p)["TPE1"].encoding == 3 and list(ID3(p)["TPE1"].text) == ["Björk", "Thom", "X"]
 
 
 def test_id3v23_latin1_read(audio_samples):
@@ -121,3 +121,58 @@ def test_corrupt_audio_raises_unreadable(tmp_path):
     with pytest.raises(AppError) as e:
         read_info(tmp_path / "bad.mp3")
     assert e.value.kind == "unreadable"
+
+
+def _set_raw_genres(p, values):
+    import mutagen
+    from mutagen.id3 import TCON
+    f = mutagen.File(p)
+    if f.tags is None:
+        f.add_tags()
+    if p.suffix == ".mp3":
+        f.tags.add(TCON(encoding=3, text=values))
+    elif p.suffix == ".m4a":
+        f.tags["\xa9gen"] = values
+    else:
+        f.tags["GENRE"] = values
+    f.save()
+
+
+def _raw_genres(p):
+    import mutagen
+    f = mutagen.File(p)
+    if p.suffix == ".mp3":
+        return [str(x) for x in f.tags["TCON"].text]
+    if p.suffix == ".m4a":
+        return list(f.tags["\xa9gen"])
+    return list(f.tags["GENRE"])
+
+
+@pytest.mark.parametrize("name", ["x.mp3", "x.m4a", "x.flac", "x.ogg"])
+def test_unchanged_multivalue_field_survives_edit(audio_samples, name):
+    p = audio_samples(name)
+    _set_raw_genres(p, ["Rock", "Indie"])
+    write_tags(p, read_tags(p).model_copy(update={"title": "New title"}))
+    assert _raw_genres(p) == ["Rock", "Indie"]
+    assert read_tags(p).title == "New title"
+
+
+def test_other_comment_frames_survive_edit(audio_samples):
+    from mutagen.id3 import COMM
+    p = audio_samples("x.mp3")
+    write_tags(p, TagFields(title="a", comment="main"))
+    tags = ID3(p)
+    tags.add(COMM(encoding=3, lang="eng", desc="iTunNORM", text=["0000 1111"]))
+    tags.save(p)
+    write_tags(p, read_tags(p).model_copy(update={"comment": "changed"}))
+    descs = {c.desc: str(c.text[0]) for c in ID3(p).getall("COMM")}
+    assert descs == {"": "changed", "iTunNORM": "0000 1111"}
+
+
+@pytest.mark.parametrize("name", ["x.mp3", "x.flac"])
+def test_artist_edit_replaces_multi_artist_values(audio_samples, name):
+    p = audio_samples(name)
+    write_tags(p, TagFields(title="T", artist="A; B", artists=["A", "B"]))
+    write_tags(p, read_tags(p).model_copy(update={"artist": "NEW"}))
+    t = read_tags(p)
+    assert t.artist == "NEW" and t.artists == []

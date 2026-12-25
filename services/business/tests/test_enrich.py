@@ -217,3 +217,54 @@ def test_save_with_cover_from_suggestion(eclient, audio_samples, roots, data):
     assert r.status_code == 200, r.text
     assert read_cover(roots.path("incoming") / "s.mp3") == PNG
     assert read_tags(roots.path("incoming") / "s.mp3").title == "Song"
+
+
+@respx.mock
+def test_album_candidates_name_every_file_of_the_album(eclient, audio_samples, roots, lines):
+    ids = _scan_files(eclient, audio_samples, roots, [
+        (f"Al/{i}.mp3", {"title": f"t{i}", "artist": "A", "album": "Al", "track_no": i}) for i in (1, 2, 3)])
+    respx.get(f"{MB}/release").mock(return_value=httpx.Response(200, json={"releases": [
+        {"id": "rel-1", "score": 100, "title": "Al", "track-count": 3, "artist-credit": [{"name": "AA"}]}]}))
+    respx.get(f"{MB}/release/rel-1").mock(return_value=httpx.Response(200, json=_release(3)))
+    lines(eclient.post("/enrich", json={"file_ids": list(ids.values())}))
+    s = eclient.get(f"/files/{ids['Al/1.mp3']}/edit").json()["suggestions"]
+    mb = next(x for x in s if x["source"] == "musicbrainz")
+    assert sorted(mb["candidates"][0]["file_ids"]) == sorted(ids.values())
+
+
+def _two_recordings():
+    def rec(rid, title, album):
+        return {"id": rid, "score": 95, "title": title, "length": 2000,
+                "artist-credit": [{"name": "A", "joinphrase": "", "artist": {"id": "a-id"}}],
+                "releases": [{"id": f"rel-{rid}", "title": album, "date": "1999",
+                              "media": [{"position": 1, "track-count": 10, "track": [{"number": "4"}]}]}]}
+    return {"recordings": [rec("rec-1", "Song", "Album"), rec("rec-2", "Song (Live)", "Live")]}
+
+
+@respx.mock
+def test_pick_switches_to_another_track_candidate(eclient, audio_samples, roots, lines):
+    ids = _scan_files(eclient, audio_samples, roots, [("s.mp3", {"title": "Song", "artist": "A"})])
+    respx.get(f"{MB}/recording").mock(return_value=httpx.Response(200, json=_two_recordings()))
+    lines(eclient.post("/enrich", json={"file_ids": list(ids.values())}))
+    sug = next(x for x in eclient.get(f"/files/{ids['s.mp3']}/edit").json()["suggestions"]
+               if x["source"] == "musicbrainz")
+    r = eclient.post("/enrich/pick", json={"suggestion_id": sug["id"], "index": 1})
+    assert r.status_code == 200, r.text
+    now = next(x for x in eclient.get(f"/files/{ids['s.mp3']}/edit").json()["suggestions"]
+               if x["source"] == "musicbrainz")
+    assert now["fields"]["mb_recording_id"] == "rec-2" and now["fields"]["album"] == "Live"
+    assert [c.get("selected") for c in now["candidates"]] == [False, True]
+
+
+@respx.mock
+def test_accept_batch_writes_suggested_values(eclient, audio_samples, roots, lines):
+    ids = _scan_files(eclient, audio_samples, roots, [("s.mp3", {"title": "Song", "artist": "A", "genre": "Pop"})])
+    respx.get(f"{MB}/recording").mock(return_value=httpx.Response(200, json=_two_recordings()))
+    lines(eclient.post("/enrich", json={"file_ids": list(ids.values())}))
+    respx.get(url__startswith="https://coverartarchive.org/").mock(return_value=httpx.Response(404))
+    out = lines(eclient.post("/files/tags/accept", json={"file_ids": list(ids.values())}))
+    assert out[-1]["done"] == 1, out
+    t = read_tags(roots.path("incoming") / "s.mp3")
+    assert t.album == "Album" and t.mb_recording_id == "rec-1" and t.genre == "Pop"
+    sugs = eclient.get(f"/files/{ids['s.mp3']}/edit").json()["suggestions"]
+    assert not [s for s in sugs if s["source"] == "musicbrainz"]  # no longer pending

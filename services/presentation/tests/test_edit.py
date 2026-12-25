@@ -52,9 +52,14 @@ def test_edit_library_file_shows_new_path_confirmation(client, bus, rec):
     assert put.called and "Saved" in r2.text
 
 
+def _view(rec, i, sugs=(), **tags):
+    r = rec(i, **tags)
+    return {"file": r, "current": r["tags"], "suggestions": list(sugs)}
+
+
 def test_batch_edit_mixed_placeholder(client, bus, rec):
-    bus.get("/files/1").mock(return_value=httpx.Response(200, json=rec(1, album="X")))
-    bus.get("/files/2").mock(return_value=httpx.Response(200, json=rec(2, album="Y")))
+    bus.get("/files/1/edit").mock(return_value=httpx.Response(200, json=_view(rec, 1, album="X")))
+    bus.get("/files/2/edit").mock(return_value=httpx.Response(200, json=_view(rec, 2, album="Y")))
     r = client.get("/edit", params=[("ids", "1"), ("ids", "2")])
     assert 'placeholder="(mixed)"' in r.text and 'name="set_album"' in r.text
     assert 'name="set_artist"' in r.text and 'placeholder="A"' in r.text
@@ -66,3 +71,53 @@ def test_apply_release_posts_choice(client, bus):
     r = client.post("/edit/apply-release", data={"ids": "1", "release_id": "rel-2"})
     assert json.loads(route.calls[0].request.content) == {"file_ids": [1], "release_id": "rel-2"}
     assert r.headers.get("HX-Refresh") == "true"
+
+
+def test_musicbrainz_ids_are_shown_and_only_saved_from_the_form(client, bus, rec):
+    payload = _edit_payload(rec)
+    payload["suggestions"][1]["fields"]["mb_recording_id"] = "rec-guess"
+    bus.get("/files/1/edit").mock(return_value=httpx.Response(200, json=payload))
+    r = client.get("/edit", params={"ids": "1"})
+    assert 'name="mb_recording_id"' in r.text and 'value="rec-guess"' in r.text
+    bus.get("/files/1").mock(return_value=httpx.Response(200, json=rec(1)))
+    put = bus.put("/files/1/tags").mock(return_value=httpx.Response(200, json=rec(1)))
+    client.post("/edit/1/save", data={"title": "Song", "mb_recording_id": ""})  # owner cleared the guess
+    assert json.loads(put.calls[0].request.content)["fields"].get("mb_recording_id") is None
+
+
+def test_single_file_recording_candidates_get_a_picker(client, bus, rec):
+    payload = _edit_payload(rec)
+    payload["suggestions"][1]["candidates"] = [
+        {"score": 0.9, "fields": {"title": "Song", "artist": "A", "album": "Al"}},
+        {"score": 0.7, "fields": {"title": "Song (Live)", "artist": "A", "album": "Live"}}]
+    bus.get("/files/1/edit").mock(return_value=httpx.Response(200, json=payload))
+    r = client.get("/edit", params={"ids": "1"})
+    assert "Song (Live)" in r.text and 'hx-post="/edit/1/pick"' in r.text
+    pick = bus.post("/enrich/pick").mock(return_value=httpx.Response(200, json={"ok": True}))
+    r2 = client.post("/edit/1/pick", data={"suggestion_id": "8", "index": "1"})
+    assert json.loads(pick.calls[0].request.content) == {"suggestion_id": 8, "index": 1}
+    assert r2.headers.get("HX-Refresh") == "true"
+
+
+def test_album_picker_applies_to_every_file_of_the_album(client, bus, rec):
+    payload = _edit_payload(rec)
+    for c in payload["suggestions"][1]["candidates"]:
+        c["file_ids"] = [1, 2, 3]
+    bus.get("/files/1/edit").mock(return_value=httpx.Response(200, json=payload))
+    r = client.get("/edit", params={"ids": "1"})
+    assert 'value="1,2,3" name="ids"' in r.text
+
+
+def test_batch_edit_reviews_suggestions_side_by_side(client, bus, rec, nd, sse):
+    sug = {"id": 9, "file_id": 1, "source": "musicbrainz", "state": "pending", "candidates": None,
+           "fields": {"title": "Real Title", "album": "Real Album"}}
+    bus.get("/files/1/edit").mock(return_value=httpx.Response(200, json=_view(rec, 1, [sug], title="raw")))
+    bus.get("/files/2/edit").mock(return_value=httpx.Response(200, json=_view(rec, 2)))
+    r = client.get("/edit", params=[("ids", "1"), ("ids", "2")])
+    assert "Real Title" in r.text and "Real Album" in r.text and 'value="accept"' in r.text
+    route = bus.post("/files/tags/accept").mock(return_value=httpx.Response(200, text=nd(
+        {"type": "summary", "done": 2, "failed": 0, "failures": []})))
+    started = client.post("/batch/start", data={"action": "accept", "ids": ["1", "2"]})
+    token = started.text.split('sse-connect="/batch/stream/')[1].split('"')[0]
+    client.get(f"/batch/stream/{token}")
+    assert json.loads(route.calls[0].request.content) == {"file_ids": [1, 2]}

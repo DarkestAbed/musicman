@@ -89,6 +89,27 @@ def _first(values) -> str | None:
     return v or None
 
 
+def _artists(f: TagFields) -> list[str]:
+    return f.artists or ([f.artist] if f.artist else [])
+
+
+_GROUPS = {"artist": "artist", "artists": "artist", "track_no": "track", "track_total": "track",
+           "disc_no": "disc", "disc_total": "disc"}
+
+
+def normalise(f: TagFields) -> TagFields:
+    """Keep artists in step with artist: the single artist field is what the owner edits."""
+    if f.artists and f.artist != SEP.join(f.artists):
+        f = f.model_copy(update={"artists": []})
+    if not f.artists and f.artist and SEP in f.artist:
+        f = f.model_copy(update={"artists": [a.strip() for a in f.artist.split(SEP) if a.strip()]})
+    return f
+
+
+def changed_groups(old: TagFields, new: TagFields) -> set[str]:
+    return {_GROUPS.get(name, name) for name in TagFields.model_fields if getattr(old, name) != getattr(new, name)}
+
+
 def _artist(values: list[str], t: dict) -> None:
     vals = [str(v).strip() for v in values if str(v).strip()]
     if len(vals) > 1:
@@ -131,34 +152,42 @@ def _read_id3(tags) -> dict:
     return t
 
 
-def _write_id3(tags, f: TagFields, cover: bytes | None) -> None:
-    for cls in (*_ID3_TEXT.values(), TPE1, TRCK, TPOS, TCMP):
-        tags.delall(cls.__name__)
-    tags.delall("COMM")
-    tags.delall(f"UFID:{MB_UFID_OWNER}")
-    for desc in _TXXX.values():
-        tags.delall(f"TXXX:{desc}")
+def _write_id3(tags, f: TagFields, cover: bytes | None, changed: set[str]) -> None:
     for field, cls in _ID3_TEXT.items():
-        v = getattr(f, field)
-        if v:
-            tags.add(cls(encoding=3, text=[v]))
-    artists = f.artists or ([f.artist] if f.artist else [])
-    if artists:
-        tags.add(TPE1(encoding=3, text=artists))
-    if f.track_no is not None:
-        tags.add(TRCK(encoding=3, text=[_pair(f.track_no, f.track_total)]))
-    if f.disc_no is not None:
-        tags.add(TPOS(encoding=3, text=[_pair(f.disc_no, f.disc_total)]))
-    if f.comment:
-        tags.add(COMM(encoding=3, lang="eng", desc="", text=[f.comment]))
-    if f.compilation:
-        tags.add(TCMP(encoding=3, text=["1"]))
-    if f.mb_recording_id:
-        tags.add(UFID(owner=MB_UFID_OWNER, data=f.mb_recording_id.encode("ascii")))
+        if field in changed:
+            tags.delall(cls.__name__)
+            if getattr(f, field):
+                tags.add(cls(encoding=3, text=[getattr(f, field)]))
+    if "artist" in changed:
+        tags.delall("TPE1")
+        if _artists(f):
+            tags.add(TPE1(encoding=3, text=_artists(f)))
+    if "track" in changed:
+        tags.delall("TRCK")
+        if f.track_no is not None:
+            tags.add(TRCK(encoding=3, text=[_pair(f.track_no, f.track_total)]))
+    if "disc" in changed:
+        tags.delall("TPOS")
+        if f.disc_no is not None:
+            tags.add(TPOS(encoding=3, text=[_pair(f.disc_no, f.disc_total)]))
+    if "comment" in changed:  # only the main (description-less) comment; iTunNORM etc. stay
+        for key in [k for k, fr in tags.items() if k.startswith("COMM") and fr.desc == ""]:
+            del tags[key]
+        if f.comment:
+            tags.add(COMM(encoding=3, lang="eng", desc="", text=[f.comment]))
+    if "compilation" in changed:
+        tags.delall("TCMP")
+        if f.compilation:
+            tags.add(TCMP(encoding=3, text=["1"]))
+    if "mb_recording_id" in changed:
+        tags.delall(f"UFID:{MB_UFID_OWNER}")
+        if f.mb_recording_id:
+            tags.add(UFID(owner=MB_UFID_OWNER, data=f.mb_recording_id.encode("ascii")))
     for field, desc in _TXXX.items():
-        v = getattr(f, field)
-        if v:
-            tags.add(TXXX(encoding=3, desc=desc, text=[v]))
+        if field in changed:
+            tags.delall(f"TXXX:{desc}")
+            if getattr(f, field):
+                tags.add(TXXX(encoding=3, desc=desc, text=[getattr(f, field)]))
     if cover is not None:
         tags.delall("APIC")
         tags.add(APIC(encoding=3, mime=_mime(cover), type=3, desc="Cover", data=cover))
@@ -199,27 +228,26 @@ def _read_mp4(tags) -> dict:
     return t
 
 
-def _write_mp4(tags, f: TagFields, cover: bytes | None) -> None:
-    for key in (*_MP4_TEXT.values(), "\xa9ART", "trkn", "disk", "cpil",
-                *(_FREE_PREFIX + n for n in _MP4_FREE.values())):
+def _write_mp4(tags, f: TagFields, cover: bytes | None, changed: set[str]) -> None:
+    def put(key, value):
         tags.pop(key, None)
+        if value:
+            tags[key] = value
     for field, key in _MP4_TEXT.items():
-        v = getattr(f, field)
-        if v:
-            tags[key] = [v]
-    artists = f.artists or ([f.artist] if f.artist else [])
-    if artists:
-        tags["\xa9ART"] = artists
-    if f.track_no is not None:
-        tags["trkn"] = [(f.track_no, f.track_total or 0)]
-    if f.disc_no is not None:
-        tags["disk"] = [(f.disc_no, f.disc_total or 0)]
-    if f.compilation:
-        tags["cpil"] = True
+        if field in changed:
+            put(key, [getattr(f, field)] if getattr(f, field) else None)
+    if "artist" in changed:
+        put("\xa9ART", _artists(f))
+    if "track" in changed:
+        put("trkn", [(f.track_no, f.track_total or 0)] if f.track_no is not None else None)
+    if "disc" in changed:
+        put("disk", [(f.disc_no, f.disc_total or 0)] if f.disc_no is not None else None)
+    if "compilation" in changed:
+        put("cpil", True if f.compilation else None)
     for field, name in _MP4_FREE.items():
-        v = getattr(f, field)
-        if v:
-            tags[_FREE_PREFIX + name] = [MP4FreeForm(v.encode("utf-8"))]
+        if field in changed:
+            v = getattr(f, field)
+            put(_FREE_PREFIX + name, [MP4FreeForm(v.encode("utf-8"))] if v else None)
     if cover is not None:
         fmt = MP4Cover.FORMAT_PNG if _mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
         tags["covr"] = [MP4Cover(cover, imageformat=fmt)]
@@ -256,28 +284,37 @@ def _read_vorbis(tags) -> dict:
     return t
 
 
-def _write_vorbis(f_obj, tags, f: TagFields, cover: bytes | None) -> None:
-    for key in _VC_ALL:
-        for k in (key, key.lower()):
-            if k in tags:
-                del tags[k]
+def _write_vorbis(f_obj, tags, f: TagFields, cover: bytes | None, changed: set[str]) -> None:
+    def drop(*keys):
+        for key in keys:
+            for k in (key, key.lower()):
+                if k in tags:
+                    del tags[k]
     for field, key in _VC_TEXT.items():
-        v = getattr(f, field)
-        if v:
-            tags[key] = [v]
-    artists = f.artists or ([f.artist] if f.artist else [])
-    if artists:
-        tags["ARTIST"] = artists
-    if f.track_no is not None:
-        tags["TRACKNUMBER"] = [str(f.track_no)]
-        if f.track_total:
-            tags["TRACKTOTAL"] = [str(f.track_total)]
-    if f.disc_no is not None:
-        tags["DISCNUMBER"] = [str(f.disc_no)]
-        if f.disc_total:
-            tags["DISCTOTAL"] = [str(f.disc_total)]
-    if f.compilation:
-        tags["COMPILATION"] = ["1"]
+        if field in changed:
+            drop(key, *(("ALBUM ARTIST",) if field == "album_artist" else ()))
+            if getattr(f, field):
+                tags[key] = [getattr(f, field)]
+    if "artist" in changed:
+        drop("ARTIST")
+        if _artists(f):
+            tags["ARTIST"] = _artists(f)
+    if "track" in changed:
+        drop("TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS")
+        if f.track_no is not None:
+            tags["TRACKNUMBER"] = [str(f.track_no)]
+            if f.track_total:
+                tags["TRACKTOTAL"] = [str(f.track_total)]
+    if "disc" in changed:
+        drop("DISCNUMBER", "DISCTOTAL", "TOTALDISCS")
+        if f.disc_no is not None:
+            tags["DISCNUMBER"] = [str(f.disc_no)]
+            if f.disc_total:
+                tags["DISCTOTAL"] = [str(f.disc_total)]
+    if "compilation" in changed:
+        drop("COMPILATION")
+        if f.compilation:
+            tags["COMPILATION"] = ["1"]
     if cover is not None:
         pic = Picture()
         pic.type, pic.mime, pic.desc, pic.data = 3, _mime(cover), "Cover", cover
@@ -315,25 +352,24 @@ def _read_asf(tags) -> dict:
     return t
 
 
-def _write_asf(tags, f: TagFields, cover: bytes | None) -> None:
-    for key in (*_ASF_TEXT.values(), "Author", "WM/TrackNumber", "TotalTracks", "WM/PartOfSet", "WM/IsCompilation"):
+def _write_asf(tags, f: TagFields, cover: bytes | None, changed: set[str]) -> None:
+    def put(key, value):
         if key in tags:
             del tags[key]
+        if value:
+            tags[key] = value
     for field, key in _ASF_TEXT.items():
-        v = getattr(f, field)
-        if v:
-            tags[key] = [v]
-    artists = f.artists or ([f.artist] if f.artist else [])
-    if artists:
-        tags["Author"] = artists
-    if f.track_no is not None:
-        tags["WM/TrackNumber"] = [str(f.track_no)]
-        if f.track_total:
-            tags["TotalTracks"] = [str(f.track_total)]
-    if f.disc_no is not None:
-        tags["WM/PartOfSet"] = [_pair(f.disc_no, f.disc_total)]
-    if f.compilation:
-        tags["WM/IsCompilation"] = ["1"]
+        if field in changed:
+            put(key, [getattr(f, field)] if getattr(f, field) else None)
+    if "artist" in changed:
+        put("Author", _artists(f))
+    if "track" in changed:
+        put("WM/TrackNumber", [str(f.track_no)] if f.track_no is not None else None)
+        put("TotalTracks", [str(f.track_total)] if f.track_no is not None and f.track_total else None)
+    if "disc" in changed:
+        put("WM/PartOfSet", [_pair(f.disc_no, f.disc_total)] if f.disc_no is not None else None)
+    if "compilation" in changed:
+        put("WM/IsCompilation", ["1"] if f.compilation else None)
     if cover is not None:
         tags["WM/Picture"] = [_asf_picture(cover)]
 
@@ -394,8 +430,13 @@ def read_cover(path: Path) -> bytes | None:
 
 
 def write_tags(path: Path, fields: TagFields, cover: bytes | None = None) -> None:
-    """Write all fields (absent ones are cleared) atomically: temp copy in the same folder, then rename."""
-    _open(path)  # validate before copying
+    """Write the fields that differ from the file (absent ones are cleared), atomically: temp copy, then rename.
+
+    Fields the owner didn't change are left byte-for-byte alone, so extra values (a second genre, a
+    second MusicBrainz ID) and frames we don't model survive an edit.
+    """
+    fields = normalise(fields)
+    changed = changed_groups(read_tags(path), fields)
     tmp = path.with_name(f".{path.name}{TMP_SUFFIX}")
     try:
         shutil.copy2(path, tmp)
@@ -407,16 +448,16 @@ def write_tags(path: Path, fields: TagFields, cover: bytes | None = None) -> Non
             except ID3NoHeaderError:
                 f.tags = ID3()
         if fam == "id3":
-            _write_id3(f.tags, fields, cover)
+            _write_id3(f.tags, fields, cover, changed)
             f.save(v2_version=4)
         elif fam == "mp4":
-            _write_mp4(f.tags, fields, cover)
+            _write_mp4(f.tags, fields, cover, changed)
             f.save()
         elif fam == "asf":
-            _write_asf(f.tags, fields, cover)
+            _write_asf(f.tags, fields, cover, changed)
             f.save()
         else:
-            _write_vorbis(f, f.tags, fields, cover)
+            _write_vorbis(f, f.tags, fields, cover, changed)
             f.save()
         os.replace(tmp, path)
     finally:

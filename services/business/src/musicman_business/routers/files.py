@@ -28,6 +28,25 @@ class PreviewPath(BaseModel):
     fields: TagFields
 
 
+class FileIds(BaseModel):
+    file_ids: list[int]
+
+
+ONLINE = ("musicbrainz", "acoustid")
+
+
+def merged_suggestion(suggestions: list[dict]) -> tuple[dict, int | None]:
+    """Per field, an online match beats offline cleanup. Returns (tag values, suggestion id with a cover)."""
+    values: dict = {}
+    cover_id = None
+    for s in sorted(suggestions, key=lambda s: s["source"] in ONLINE):
+        values.update({k: v for k, v in (s.get("fields") or {}).items()
+                       if k in TagFields.model_fields and v not in (None, "")})
+        if (s.get("fields") or {}).get("cover_url"):
+            cover_id = s["id"]
+    return values, cover_id
+
+
 class BatchSet(BaseModel):
     file_ids: list[int]
     set: dict[str, Any]
@@ -97,4 +116,29 @@ async def batch_set(body: BatchSet, deps: DepsDep):
         fields = TagFields(**(current.model_dump() | body.set))
         await save_tags(deps, rec, fields)
         return ItemResult(fid, rec["rel_path"], "Saved")
+    return stream_batch(body.file_ids, handle)
+
+
+@router.post("/files/tags/accept")
+async def accept_batch(body: FileIds, deps: DepsDep):
+    """Write every file's pending suggestions as they stand (the batch review's "accept all")."""
+    async def handle(fid: int) -> ItemResult:
+        rec = await deps.data.get_file(fid)
+        path = await require_file(deps, rec)
+        sugs = await deps.data.list_suggestions(fid)
+        if not sugs:
+            return ItemResult(fid, rec["rel_path"], "Nothing to accept")
+        values, cover_id = merged_suggestion(sugs)
+        current = await asyncio.to_thread(read_tags, path)
+        has_cover = (rec.get("info") or {}).get("has_cover")
+        cover = None
+        if cover_id and not has_cover:
+            try:
+                cover = await _cover_for(deps, f"suggestion:{cover_id}")
+            except AppError:
+                cover = None  # no cover online: the tags are still worth saving
+        await save_tags(deps, rec, TagFields(**(current.model_dump() | values)), cover)
+        for s in sugs:
+            await deps.data.patch_suggestion(s["id"], "accepted")
+        return ItemResult(fid, rec["rel_path"], "Accepted")
     return stream_batch(body.file_ids, handle)
