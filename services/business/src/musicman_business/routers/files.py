@@ -1,8 +1,36 @@
+import asyncio
+from typing import Any
+
 from fastapi import APIRouter
+from musicman_common.errors import AppError
+from pydantic import BaseModel
 
 from ..deps import DepsDep
+from ..editing import planned_library_path, save_tags
+from ..layout import missing_required
+from ..scanner import require_file
+from ..streaming import ItemResult, stream_batch
+from ..tags.cleanup import cleanup_suggestions
+from ..tags.io import read_tags
+from ..tags.model import TagFields
 
 router = APIRouter()
+
+
+class SaveTags(BaseModel):
+    fields: TagFields
+    cover_from: str | None = None
+    accepted_suggestion_ids: list[int] = []
+
+
+class PreviewPath(BaseModel):
+    file_id: int
+    fields: TagFields
+
+
+class BatchSet(BaseModel):
+    file_ids: list[int]
+    set: dict[str, Any]
 
 
 @router.get("/files")
@@ -15,3 +43,58 @@ async def list_files(deps: DepsDep, root: str | None = None, status: str | None 
 @router.get("/files/{file_id}")
 async def get_file(file_id: int, deps: DepsDep):
     return await deps.data.get_file(file_id)
+
+
+@router.get("/files/{file_id}/edit")
+async def edit_view(file_id: int, deps: DepsDep):
+    rec = await deps.data.get_file(file_id)
+    path = await require_file(deps, rec)
+    current = await asyncio.to_thread(read_tags, path)
+    fix = cleanup_suggestions(current)
+    if fix:
+        await deps.data.add_suggestion(file_id, "cleanup", fix)
+    return {"file": rec, "current": current.model_dump(),
+            "suggestions": await deps.data.list_suggestions(file_id)}
+
+
+@router.post("/files/preview-path")
+async def preview_path(body: PreviewPath, deps: DepsDep):
+    rec = await deps.data.get_file(body.file_id)
+    missing = missing_required(body.fields)
+    new = None
+    if rec["root"] == "music" and not missing:
+        new = planned_library_path(rec, body.fields, "." + rec["rel_path"].rsplit(".", 1)[-1])
+    return {"current_path": rec["rel_path"], "new_path": new, "missing": missing}
+
+
+async def _cover_for(deps, cover_from: str | None) -> bytes | None:
+    if not cover_from:
+        return None
+    from ..enrich.coverart import cover_from_suggestion
+    return await cover_from_suggestion(deps, cover_from)
+
+
+@router.put("/files/{file_id}/tags")
+async def put_tags(file_id: int, body: SaveTags, deps: DepsDep):
+    rec = await deps.data.get_file(file_id)
+    cover = await _cover_for(deps, body.cover_from)
+    out = await save_tags(deps, rec, body.fields, cover)
+    for sid in body.accepted_suggestion_ids:
+        await deps.data.patch_suggestion(sid, "accepted")
+    return out
+
+
+@router.post("/files/tags/batch")
+async def batch_set(body: BatchSet, deps: DepsDep):
+    unknown = set(body.set) - set(TagFields.model_fields)
+    if unknown:
+        raise AppError("invalid_request", "Unknown tag fields: " + ", ".join(sorted(unknown)), 422)
+
+    async def handle(fid: int) -> ItemResult:
+        rec = await deps.data.get_file(fid)
+        path = await require_file(deps, rec)
+        current = await asyncio.to_thread(read_tags, path)
+        fields = TagFields(**(current.model_dump() | body.set))
+        await save_tags(deps, rec, fields)
+        return ItemResult(fid, rec["rel_path"], "Saved")
+    return stream_batch(body.file_ids, handle)
