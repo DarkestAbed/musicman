@@ -2,6 +2,7 @@ from fasthtml.common import H1, Button, Div, Form, Hidden, P, Span
 
 from ..components.layout import Page, Spinner
 from ..components.tables import FileTable
+from .upload import UploadForm
 
 PAGE_SIZE = 100
 ACTIVE = "new,needs_review,ready,duplicate,error"
@@ -37,7 +38,7 @@ def register(rt, client):
         return Page("Incoming",
                     H1("Incoming"),
                     P(f"{data['total']} files waiting.", cls="muted"),
-                    Div(id="upload-area"),
+                    Div(UploadForm(), id="upload-area"),
                     Form(id="sel", action="/edit", method="get")(actions, FileTable(data["items"])),
                     Pager("/incoming?", page, data["total"]),
                     Div(id="batch"),

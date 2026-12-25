@@ -42,8 +42,8 @@ class BusinessClient:
             raise _error_from(r)
         return r.json()
 
-    async def get(self, path: str, **params) -> Any:
-        return await self.request("GET", path, params={k: v for k, v in params.items() if v is not None})
+    async def get(self, url: str, /, **params) -> Any:
+        return await self.request("GET", url, params={k: v for k, v in params.items() if v is not None})
 
     async def post(self, path: str, json_body: Any = None, **kw) -> Any:
         return await self.request("POST", path, json=json_body, **kw)
