@@ -1,6 +1,6 @@
 """Shared dependencies for request handlers."""
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, Request
 
@@ -14,6 +14,7 @@ class Deps:
     settings: Settings
     roots: Roots
     data: DataClient
+    enricher: Any = None
 
 
 def get_deps(request: Request) -> Deps:

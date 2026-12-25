@@ -10,15 +10,18 @@ from musicman_common.app import create_app
 from .config import Settings
 from .dataclient import DataClient
 from .deps import Deps
+from .enrich.service import Enricher
 from .paths import Roots
-from .routers import activity, duplicates, files, library, scan
+from .routers import activity, duplicates, enrich, files, library, scan
 
-ROUTERS = [scan.router, files.router, activity.router, library.router, duplicates.router]
+ROUTERS = [scan.router, files.router, activity.router, library.router, duplicates.router,
+           enrich.router]
 
 
-def build_app(settings: Settings | None = None, data: DataClient | None = None):
+def build_app(settings: Settings | None = None, data: DataClient | None = None, enricher=None):
     settings = settings or Settings()
-    deps = Deps(settings, Roots(settings), data or DataClient(settings.data_url))
+    deps = Deps(settings, Roots(settings), data or DataClient(settings.data_url),
+                enricher or Enricher(settings))
 
     async def ready_check() -> dict[str, bool]:
         checks = {"data": await deps.data.ping()}
@@ -31,6 +34,7 @@ def build_app(settings: Settings | None = None, data: DataClient | None = None):
     async def lifespan(_):
         yield
         await deps.data.aclose()
+        await deps.enricher.aclose()
 
     app = create_app("business", ready_check, lifespan=lifespan)
     app.state.deps = deps
