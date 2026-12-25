@@ -8,11 +8,14 @@ import time
 
 from fasthtml.common import sse_message
 from musicman_common.errors import AppError
+from prometheus_client import REGISTRY, Gauge
 
 from .components.errors import ErrorBanner
 from .components.progress import progress_view, row_view, summary_view
 
 TOKEN_TTL = 600
+STREAMS_OPEN = REGISTRY._names_to_collectors.get("musicman_sse_streams_open") or \
+    Gauge("musicman_sse_streams_open", "Batch progress streams currently open")
 _pending: dict[str, tuple[float, str, dict, int | None]] = {}
 
 
@@ -35,6 +38,7 @@ async def relay(client, token: str):
         return
     _, path, body, total = job
     done = 0
+    STREAMS_OPEN.inc()
     try:
         async for line in client.stream(path, body):
             if line.get("type") == "item":
@@ -45,4 +49,6 @@ async def relay(client, token: str):
                 yield sse_message(summary_view(line), event="summary")
     except AppError as exc:
         yield sse_message(ErrorBanner(exc.body()), event="summary")
+    finally:
+        STREAMS_OPEN.dec()
     yield sse_message("finished", event="done")

@@ -81,3 +81,18 @@ def test_pages_report_failed_requests_client_side(client, bus):
     bus.get("/files").mock(return_value=httpx.Response(200, json={"items": [], "total": 0}))
     r = client.get("/incoming")
     assert "htmx:responseError" in r.text and "htmx:sendError" in r.text
+
+
+def test_sse_streams_open_gauge(client, bus, nd):
+    from prometheus_client import REGISTRY
+    seen = []
+
+    def during(request):
+        seen.append(REGISTRY.get_sample_value("musicman_sse_streams_open"))
+        return httpx.Response(200, text=nd({"type": "summary", "done": 0, "failed": 0, "failures": []}))
+    bus.post("/scan/incoming").mock(side_effect=during)
+    start = client.post("/batch/start", data={"action": "scan", "root": "incoming"})
+    token = start.text.split('sse-connect="/batch/stream/')[1].split('"')[0]
+    client.get(f"/batch/stream/{token}")
+    assert seen == [1.0] and REGISTRY.get_sample_value("musicman_sse_streams_open") == 0.0
+    assert "musicman_sse_streams_open" in client.get("/metrics").text

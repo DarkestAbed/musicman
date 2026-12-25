@@ -12,6 +12,7 @@ from ..duplicates import candidate as _cand
 from ..duplicates import find_duplicates, merge_fields, merge_preview, rank, ranked_members
 from ..editing import save_tags
 from ..layout import library_rel_path
+from ..metrics import DUPLICATE_GROUPS
 from ..quality import label, quality_key
 from ..scanner import require_file
 from ..streaming import ItemResult, stream_batch
@@ -37,6 +38,7 @@ async def detect(deps: DepsDep):
         ranked = rank(group)
         best = ranked[0]
         g = await deps.data.add_group(ranked_members(group))
+        DUPLICATE_GROUPS.inc()
         for r in group:
             if r["root"] == "incoming":
                 await deps.data.patch_file(r["id"], status="duplicate")

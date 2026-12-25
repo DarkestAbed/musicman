@@ -6,6 +6,7 @@ from pathlib import Path
 from musicman_common.errors import AppError
 
 from .deps import Deps
+from .metrics import FILES_SCANNED
 from .streaming import ItemResult
 from .tags.info import read_info
 from .tags.io import AUDIO_EXTS, TMP_SUFFIX, read_tags
@@ -76,6 +77,7 @@ async def scan_one(deps: Deps, root: str, rel: str) -> ItemResult:
     except AppError as exc:
         exc.detail = {**(exc.detail or {}), "path": rel}
         raise
+    FILES_SCANNED.labels(root).inc()
     status = "library" if root == "music" else None
     rec = (await deps.data.upsert_files([{"root": root, "rel_path": rel, "status": status, **snap}]))[0]
     return ItemResult(rec["id"], rel, "Read")
