@@ -11,3 +11,39 @@ def roots(tmp_path):
                  removed_dir=tmp_path / "removed", media_dir=tmp_path / "media",
                  targets_dir=tmp_path / "targets", mb_contact="test@example.invalid")
     return Roots(s)
+
+
+_SAMPLES = {
+    "x.mp3": ["-c:a", "libmp3lame", "-b:a", "320k"],
+    "x_128.mp3": ["-c:a", "libmp3lame", "-b:a", "128k"],
+    "x.m4a": ["-c:a", "aac", "-b:a", "256k"],
+    "x.flac": ["-c:a", "flac", "-sample_fmt", "s16", "-ar", "44100"],
+    "x24.flac": ["-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", "-ar", "96000"],
+    "x.ogg": ["-c:a", "libvorbis", "-q:a", "5"],
+    "x.opus": ["-c:a", "libopus", "-b:a", "128k"],
+    "x.wav": ["-c:a", "pcm_s16le"],
+    "x.wma": ["-c:a", "wmav2", "-b:a", "192k"],
+}
+
+
+@pytest.fixture(scope="session")
+def _sample_cache(tmp_path_factory):
+    import subprocess
+    d = tmp_path_factory.mktemp("samples")
+    for name, args in _SAMPLES.items():
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                        "-ac", "2", *args, "-map_metadata", "-1", str(d / name)], check=True)
+    return d
+
+
+@pytest.fixture
+def audio_samples(_sample_cache, tmp_path):
+    """Return a fresh, writable copy of a generated sample file."""
+    import shutil
+
+    def get(name: str, dest_dir=None, as_name=None):
+        dest = (dest_dir or tmp_path) / (as_name or name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(_sample_cache / name, dest)
+        return dest
+    return get
