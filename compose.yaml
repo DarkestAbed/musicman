@@ -1,0 +1,65 @@
+name: musicman
+
+x-common: &common
+  user: "${PUID}:${PGID}"
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  data:
+    <<: *common
+    build: { context: ., dockerfile: services/data/Dockerfile }
+    image: musicman-data
+    environment:
+      DB_PATH: /data/musicman.db
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${DATA_DIR}:/data
+    networks: [internal, monitoring]
+
+  business:
+    <<: *common
+    build: { context: ., dockerfile: services/business/Dockerfile }
+    image: musicman-business
+    environment:
+      DATA_URL: http://data:8000
+      ACOUSTID_KEY: ${ACOUSTID_KEY:-}
+      MB_CONTACT: ${MB_CONTACT}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${INCOMING_DIR}:/srv/incoming
+      - ${MUSIC_DIR}:/srv/music
+      - ${REMOVED_DIR}:/srv/removed
+      - ${TARGETS_DIR}:/srv/targets
+      - type: bind
+        source: ${MEDIA_DIR:-/media}
+        target: /srv/media
+        bind:
+          propagation: rslave   # USB drives mounted on the host after startup appear here
+    depends_on:
+      data: { condition: service_healthy }
+    networks: [internal, outbound, monitoring]
+
+  presentation:
+    <<: *common
+    build: { context: ., dockerfile: services/presentation/Dockerfile }
+    image: musicman-presentation
+    environment:
+      BUSINESS_URL: http://business:8000
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:   # LAN and Tailnet only, never 0.0.0.0
+      - "${LAN_IP}:${PORT}:8000"
+      - "${TAILSCALE_IP}:${PORT}:8000"
+    depends_on:
+      business: { condition: service_healthy }
+    networks: [internal, frontend, monitoring]
+
+networks:
+  internal:
+    internal: true    # service-to-service traffic only
+  outbound: {}        # business only: MusicBrainz, AcoustID, Cover Art Archive
+  frontend: {}        # presentation only: needed to publish its port
+  monitoring:
+    external: true    # create once: docker network create monitoring
