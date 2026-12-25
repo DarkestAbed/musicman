@@ -147,7 +147,7 @@ def test_cross_mount_move_of_a_250_byte_name(two):
 
 
 def test_sidecar_failure_after_track_moved_is_not_an_error(two, monkeypatch):
-    a, b, src = two
+    _, b, src = two
     lrc = src.with_suffix(".lrc")
     lrc.write_text("[00:01]la")
     real = fileops._move_one
