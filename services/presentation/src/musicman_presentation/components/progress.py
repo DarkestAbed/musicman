@@ -1,4 +1,4 @@
-from fasthtml.common import Div, Li, Span, Strong, Table, Tbody, Td, Tr, Ul
+from fasthtml.common import A, Div, Li, Span, Strong, Table, Tbody, Td, Tr, Ul
 from fasthtml.common import Progress as ProgressBar
 
 
@@ -26,5 +26,6 @@ def row_view(item: dict):
 def summary_view(summary: dict):
     failures = summary.get("failures") or []
     return Div(Strong(f"{summary.get('done', 0)} done, {summary.get('failed', 0)} failed"),
+               " ", A("Refresh the list", href="javascript:location.reload()") if summary.get("done") else None,
                Ul(*[Li(f"{f.get('path') or f.get('file_id')}: {f.get('message')}") for f in failures])
                if failures else None)

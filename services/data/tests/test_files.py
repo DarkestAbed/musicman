@@ -81,3 +81,17 @@ def test_patch_onto_a_live_record_path_still_conflicts(client, file_payload):
     rec = client.post("/files/upsert", json=[file_payload()]).json()[0]
     r = client.patch(f"/files/{rec['id']}", json={"root": "music", "rel_path": "AA/Al/01 - T.mp3"})
     assert r.status_code == 409
+
+
+def test_albums_grouped_by_album_artist(client, file_payload):
+    def lib(rel, **tags):
+        return file_payload(rel, root="music", status="library", tags={"title": "T", **tags})
+    client.post("/files/upsert", json=[lib("1.mp3", album_artist="AA", album="One"),
+                                       lib("2.mp3", album_artist="AA", album="One"),
+                                       lib("3.mp3", album_artist="AA", album="Two"),
+                                       lib("4.mp3", artist="Solo", album="Three")])
+    r = client.get("/files/albums", params={"root": "music", "status": "library"}).json()
+    assert r == [{"album_artist": "AA", "album": "One", "tracks": 2}, {"album_artist": "AA", "album": "Two", "tracks": 1},
+                 {"album_artist": "Solo", "album": "Three", "tracks": 1}]
+    only = client.get("/files/albums", params={"root": "music", "album_artist": "Solo"}).json()
+    assert [a["album"] for a in only] == ["Three"]

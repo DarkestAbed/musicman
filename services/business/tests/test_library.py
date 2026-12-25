@@ -95,3 +95,10 @@ def test_clash_group_has_a_suggested_winner(client, audio_samples, roots, lines)
     members = client.get("/duplicates").json()[0]["members"]
     winner = [m for m in members if m["suggested_winner"]]
     assert [m["file_id"] for m in winner] == [fid] and winner[0]["reason"]
+
+
+def test_library_albums_lists_album_artists_and_albums(client, audio_samples, roots):
+    p = audio_samples("x.mp3", dest_dir=roots.path("music"), as_name="AA/Al/01 - Song.mp3")
+    write_tags(p, TagFields(**GOOD))
+    client.post("/scan/music")
+    assert client.get("/library/albums").json() == [{"album_artist": "AA", "album": "Al", "tracks": 1}]

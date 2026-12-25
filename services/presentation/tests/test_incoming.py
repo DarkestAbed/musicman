@@ -32,3 +32,15 @@ def test_batch_without_selection_says_so(client):
 def test_scan_batch_needs_no_ids(client):
     r = client.post("/batch/start", data={"action": "scan", "root": "incoming"})
     assert "sse-connect" in r.text
+
+
+def test_opening_incoming_starts_a_scan(client, bus):
+    bus.get("/files").mock(return_value=httpx.Response(200, json={"items": [], "total": 0}))
+    r = client.get("/incoming")
+    assert 'hx-trigger="load"' in r.text and '"action": "scan", "root": "incoming"' in r.text
+
+
+def test_batch_summary_offers_a_refresh(client, bus, nd):
+    from fasthtml.common import to_xml
+    from musicman_presentation.components.progress import summary_view
+    assert "Refresh" in to_xml(summary_view({"done": 3, "failed": 0, "failures": []}))

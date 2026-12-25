@@ -69,6 +69,11 @@ async def move_to_library(deps: Deps, rec: dict, compilation: bool) -> ItemResul
     return ItemResult(rec["id"], rec["rel_path"], f"Moved to {rel}")
 
 
+@router.get("/library/albums")
+async def library_albums(deps: DepsDep, album_artist: str | None = None):
+    return await deps.data.albums(root="music", status="library", album_artist=album_artist)
+
+
 @router.post("/library/move")
 async def library_move(body: FileIds, deps: DepsDep):
     records = {}

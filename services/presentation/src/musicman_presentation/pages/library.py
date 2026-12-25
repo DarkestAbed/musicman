@@ -1,15 +1,47 @@
 from urllib.parse import urlencode
 
-from fasthtml.common import H1, A, Button, Div, Form, Hidden, Input, Li, P, Strong, Ul
+from fasthtml.common import H1, A, Button, Div, Form, Hidden, Input, Li, P, Small, Strong, Ul
 
 from ..components.layout import Page, Spinner
 from ..components.tables import FileTable
 from .incoming import PAGE_SIZE, Pager
 
 
+def _search(q: str = "", scope: dict | None = None):
+    return Form(method="get", action="/library")(
+        Input(name="q", value=q, placeholder="Search title, artist, album…"),
+        *[Hidden(name=k, value=v) for k, v in (scope or {}).items()], Button("Search"))
+
+
+def _rescan():
+    return Button("Rescan library", hx_post="/batch/start", hx_vals='{"action": "scan", "root": "music"}',
+                  hx_target="#batch", type="button")
+
+
+async def browse(client, album_artist: str | None):
+    """Album artists, or one album artist's albums. Each level links one step down."""
+    albums = await client.get("/library/albums", album_artist=album_artist)
+    if album_artist is None:
+        counts: dict[str, int] = {}
+        for a in albums:
+            counts[a["album_artist"]] = counts.get(a["album_artist"], 0) + 1
+        items = [Li(A(name, href="/library?" + urlencode({"album_artist": name})),
+                    Small(f" {n} album{'s' if n != 1 else ''}", cls="muted")) for name, n in counts.items()]
+        title, reorg = "Library", "/library/reorganise"
+    else:
+        items = [Li(A(a["album"], href="/library?" + urlencode({"album_artist": album_artist, "album": a["album"]})),
+                    Small(f" {a['tracks']} tracks", cls="muted")) for a in albums]
+        title, reorg = f"Library · {album_artist}", "/library/reorganise?" + urlencode({"album_artist": album_artist})
+    return Page("Library", H1(title), _search(), Div(cls="actions")(_rescan(), A("Reorganise…", href=reorg),
+                                                                     Spinner()),
+                Ul(*items) if items else P("Nothing in the library yet."), Div(id="batch"), active="/library")
+
+
 def register(rt, client):
     @rt("/library")
     async def get(q: str = "", page: int = 1, album_artist: str | None = None, album: str | None = None):
+        if not q and not album:
+            return await browse(client, album_artist)
         data = await client.get("/files", root="music", status="library", q=q or None, album_artist=album_artist,
                                 album=album, offset=(page - 1) * PAGE_SIZE, limit=PAGE_SIZE)
         scope = {k: v for k, v in (("q", q), ("album_artist", album_artist), ("album", album)) if v}

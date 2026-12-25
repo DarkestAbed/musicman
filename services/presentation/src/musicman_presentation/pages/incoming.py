@@ -41,6 +41,8 @@ def register(rt, client):
                     Div(UploadForm(), id="upload-area"),
                     Form(id="sel", action="/edit", method="get")(actions, FileTable(data["items"])),
                     Pager("/incoming?", page, data["total"]),
-                    Div(id="batch"),
+                    # opening the page scans incoming/ for new or changed files (streamed like any batch)
+                    Div(id="batch", hx_post="/batch/start", hx_trigger="load", hx_swap="innerHTML",
+                        hx_vals='{"action": "scan", "root": "incoming"}'),
                     Hidden(id="page", value=str(page)),
                     active="/incoming")

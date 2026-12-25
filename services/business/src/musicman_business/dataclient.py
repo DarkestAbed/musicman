@@ -41,6 +41,10 @@ class DataClient:
         return await self._req("GET", "/files", params=self._params(
             root=root, status=status, q=q, album_artist=album_artist, album=album, offset=offset, limit=limit))
 
+    async def albums(self, *, root=None, status=None, album_artist=None) -> list[dict]:
+        return await self._req("GET", "/files/albums", params=self._params(root=root, status=status,
+                                                                         album_artist=album_artist))
+
     async def all_files(self, **filters) -> list[dict]:
         out, offset = [], 0
         while True:

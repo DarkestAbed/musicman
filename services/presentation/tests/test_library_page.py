@@ -25,3 +25,22 @@ def test_reorganise_preview_rendered(client, bus):
     r = client.get("/library/reorganise")
     assert "misc/a.mp3" in r.text and "AA/Al/01 - A.mp3" in r.text and "album" in r.text
     assert "misc/c.mp3" in r.text and '"action": "reorganise"' in r.text
+
+
+ALBUMS = [{"album_artist": "AA", "album": "One", "tracks": 10}, {"album_artist": "AA", "album": "Two", "tracks": 8},
+          {"album_artist": "Björk", "album": "Post", "tracks": 11}]
+
+
+def test_library_opens_on_album_artists(client, bus):
+    bus.get("/library/albums").mock(return_value=httpx.Response(200, json=ALBUMS))
+    r = client.get("/library")
+    assert 'href="/library?album_artist=AA"' in r.text and "2 albums" in r.text
+    assert 'href="/library?album_artist=Bj%C3%B6rk"' in r.text
+
+
+def test_album_artist_lists_albums_with_scoped_reorganise(client, bus):
+    route = bus.get("/library/albums").mock(return_value=httpx.Response(200, json=ALBUMS[:2]))
+    r = client.get("/library", params={"album_artist": "AA"})
+    assert dict(route.calls[0].request.url.params)["album_artist"] == "AA"
+    assert 'href="/library?album_artist=AA&amp;album=One"' in r.text and "10 tracks" in r.text
+    assert 'href="/library/reorganise?album_artist=AA"' in r.text

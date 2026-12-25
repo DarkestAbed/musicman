@@ -135,6 +135,26 @@ def list_files(root: str | None = None, status: str | None = None, q: str | None
     return {"items": [row_to_record(r) for r in rows], "total": total}
 
 
+@router.get("/albums")
+def albums(root: str | None = None, status: str | None = None, album_artist: str | None = None) -> list[dict]:
+    """Album artist → album → track count, for browsing the library."""
+    key = "COALESCE(NULLIF(album_artist, ''), artist)"
+    where, args = [f"{key} IS NOT NULL", "album IS NOT NULL"], []
+    if root:
+        where.append("root = ?")
+        args.append(root)
+    if status:
+        where.append(f"status IN ({','.join('?' * len(status.split(',')))})")
+        args.extend(status.split(","))
+    if album_artist is not None:
+        where.append(f"{key} = ?")
+        args.append(album_artist)
+    with session() as conn:
+        rows = conn.execute(f"SELECT {key} AS aa, album, COUNT(*) AS n FROM files WHERE {' AND '.join(where)} "
+                            f"GROUP BY aa, album ORDER BY aa COLLATE NOCASE, album COLLATE NOCASE", args).fetchall()
+    return [{"album_artist": r["aa"], "album": r["album"], "tracks": r["n"]} for r in rows]
+
+
 @router.get("/index")
 def index(root: str) -> dict[str, list]:
     with session() as conn:
