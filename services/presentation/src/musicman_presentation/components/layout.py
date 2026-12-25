@@ -1,0 +1,43 @@
+from fasthtml.common import A, Div, Header, Li, Main, Nav, Script, Style, Title, Ul
+
+SSE_EXT = "https://cdn.jsdelivr.net/npm/htmx-ext-sse@2.2.2/sse.js"
+NAV = [("/incoming", "Incoming"), ("/duplicates", "Duplicates"), ("/library", "Library"), ("/files", "Files"),
+       ("/removed", "Removed"), ("/activity", "Activity")]
+
+CSS = """
+:root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+body { margin: 0; }
+header { padding: .6rem 1rem; border-bottom: 1px solid #8884; display: flex; gap: 1.5rem; align-items: center; }
+header ul { display: flex; gap: 1rem; list-style: none; margin: 0; padding: 0; }
+header a { text-decoration: none; }
+header a.active { font-weight: 700; text-decoration: underline; }
+main { padding: 1rem; max-width: 1300px; margin: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8883; vertical-align: top; }
+.error-banner { background: #b0002033; border: 1px solid #b00020; padding: .6rem .8rem; margin: .5rem 0;
+  border-radius: 6px; }
+.warning { background: #c9800033; border: 1px solid #c98000; padding: .6rem .8rem; border-radius: 6px; }
+.badge { font-size: .75rem; padding: .1rem .4rem; border-radius: 4px; background: #8883; }
+.badge.duplicate, .badge.error, .badge.missing { background: #b0002055; }
+.badge.ready, .badge.library { background: #2a8a3a55; }
+.actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: .6rem 0; }
+.row-ok { color: #2a8a3a; } .row-failed { color: #b00020; }
+.htmx-indicator { display: none; } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: inline; }
+.cards { display: flex; gap: 1rem; flex-wrap: wrap; } .card { border: 1px solid #8885; border-radius: 8px;
+  padding: .6rem .8rem; min-width: 260px; }
+.muted { opacity: .7; } .changed { background: #c9800022; }
+progress { width: 100%; }
+"""
+
+HEADERS = (Script(src=SSE_EXT), Style(CSS))
+
+
+def Spinner():
+    return Div("Working…", cls="htmx-indicator spinner")
+
+
+def Page(title: str, *content, active: str = ""):
+    nav = Nav(Ul(*[Li(A(label, href=href, cls="active" if href == active else "")) for href, label in NAV]))
+    return (Title(f"{title} · musicman"),
+            Header(A("musicman", href="/", style="font-weight:700"), nav),
+            Main(Div(id="errors"), *content))

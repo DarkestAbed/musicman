@@ -1,0 +1,45 @@
+from fasthtml.common import H1, Button, Div, Form, Hidden, P, Span
+
+from ..components.layout import Page, Spinner
+from ..components.tables import FileTable
+
+PAGE_SIZE = 100
+ACTIVE = "new,needs_review,ready,duplicate,error"
+
+
+def Pager(base: str, page: int, total: int):
+    from fasthtml.common import A
+    pages = max(1, -(-total // PAGE_SIZE))
+    return Div(cls="actions")(
+        A("← Previous", href=f"{base}page={page - 1}") if page > 1 else None,
+        Span(f"Page {page} of {pages} · {total} files"),
+        A("Next →", href=f"{base}page={page + 1}") if page < pages else None)
+
+
+def register(rt, client):
+    @rt("/incoming")
+    async def get(page: int = 1):
+        data = await client.get("/files", root="incoming", status=ACTIVE, offset=(page - 1) * PAGE_SIZE,
+                                limit=PAGE_SIZE)
+        actions = Div(cls="actions")(
+            Button("Rescan", hx_post="/batch/start", hx_vals='{"action": "scan", "root": "incoming"}',
+                   hx_target="#batch", type="button"),
+            Button("Look up tags online", hx_post="/batch/start", hx_vals='{"action": "enrich"}',
+                   hx_include="#sel", hx_target="#batch", type="button"),
+            Button("Edit", formaction="/edit", formmethod="get", type="submit"),
+            Button("Find duplicates", hx_post="/batch/start", hx_vals='{"action": "detect"}',
+                   hx_target="#batch", type="button"),
+            Button("Move to library", hx_post="/batch/start", hx_vals='{"action": "move"}', hx_include="#sel",
+                   hx_target="#batch", type="button"),
+            Button("Remove", hx_post="/batch/start", hx_vals='{"action": "remove"}', hx_include="#sel",
+                   hx_target="#batch", type="button", hx_confirm="Move the selected files to removed?"),
+            Spinner())
+        return Page("Incoming",
+                    H1("Incoming"),
+                    P(f"{data['total']} files waiting.", cls="muted"),
+                    Div(id="upload-area"),
+                    Form(id="sel", action="/edit", method="get")(actions, FileTable(data["items"])),
+                    Pager("/incoming?", page, data["total"]),
+                    Div(id="batch"),
+                    Hidden(id="page", value=str(page)),
+                    active="/incoming")
