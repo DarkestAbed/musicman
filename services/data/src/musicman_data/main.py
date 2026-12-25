@@ -4,8 +4,9 @@ Run with: uvicorn --factory musicman_data.main:build_app
 """
 from musicman_common.app import create_app
 
-from .db import connect, migrate
-from .routers import files
+from . import dbmetrics
+from .db import connect, db_path, migrate
+from .routers import activity, duplicates, files, suggestions
 
 
 async def ready_check() -> dict[str, bool]:
@@ -23,6 +24,8 @@ def build_app():
     migrate(conn)
     conn.close()
     app = create_app("data", ready_check)
-    app.include_router(files.router)
+    for r in (files.router, suggestions.router, duplicates.router, activity.router):
+        app.include_router(r)
+    dbmetrics.install(db_path, connect)
     return app
 

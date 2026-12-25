@@ -34,9 +34,11 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 @contextmanager
 def session() -> Iterator[sqlite3.Connection]:
+    from .dbmetrics import QUERY_SECONDS
+
     conn = connect()
     try:
-        with conn:
+        with QUERY_SECONDS.time(), conn:
             yield conn
     finally:
         conn.close()
