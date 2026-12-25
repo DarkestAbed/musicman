@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 members = [
     "musicman",
     "musicman-common",
+    "musicman-data",
 ]
 
 [[package]]
@@ -180,6 +181,25 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "prometheus-client", specifier = ">=0.20" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
+name = "musicman-data"
+version = "0.1.0"
+source = { editable = "services/data" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "musicman-common" },
+    { name = "pydantic" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "musicman-common", editable = "packages/common" },
+    { name = "pydantic", specifier = ">=2.7" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 
