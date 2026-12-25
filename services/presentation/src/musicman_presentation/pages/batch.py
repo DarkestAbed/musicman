@@ -25,7 +25,9 @@ def _body(action: str, form) -> tuple[str, dict, int | None] | None:
     if not ids:
         return None
     if action == "tagset":
-        return "/files/tags/batch", {"file_ids": ids, "set": {form.get("field"): form.get("value") or None}}, len(ids)
+        from ..components.tagform import parse_value
+        values = {k[4:]: parse_value(k[4:], v) for k, v in form.items() if k.startswith("set_") and str(v).strip()}
+        return ("/files/tags/batch", {"file_ids": ids, "set": values}, len(ids)) if values else None
     paths = {"enrich": "/enrich", "move": "/library/move", "remove": "/files/remove"}
     if action not in paths:
         return None

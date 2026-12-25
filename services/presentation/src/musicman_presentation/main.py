@@ -13,9 +13,9 @@ from starlette.responses import HTMLResponse
 from .client import BusinessClient
 from .components.errors import ErrorBanner, ServiceDown
 from .components.layout import HEADERS, Page
-from .pages import batch, incoming, removed
+from .pages import batch, duplicates, edit, incoming, library, removed
 
-PAGES = [batch, incoming, removed]
+PAGES = [batch, incoming, removed, edit, library, duplicates]
 
 
 def _full_page(fh: FastHTML, title: str, *content) -> str:
