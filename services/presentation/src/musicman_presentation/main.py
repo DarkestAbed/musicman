@@ -5,12 +5,14 @@ Run with: uvicorn --factory musicman_presentation.main:build_app
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fasthtml.common import FastHTML, RedirectResponse, to_xml
 from musicman_common.app import create_app
 from musicman_common.errors import AppError
 from musicman_common.requestid import get_request_id
 from starlette.responses import HTMLResponse
+from starlette.staticfiles import StaticFiles
 
 from .client import BusinessClient
 from .components.errors import ErrorBanner, ServiceDown
@@ -84,7 +86,7 @@ def build_app(business_url: str | None = None, transport=None):
             return HTMLResponse(to_xml(body), headers={"HX-Retarget": "#errors", "HX-Reswap": "innerHTML"})
         return HTMLResponse(_full_page(fh, "Error", body), status_code=500)
 
-    fh = FastHTML(htmx4=False, hdrs=HEADERS, exception_handlers={AppError: app_error, Exception: unexpected},
+    fh = FastHTML(default_hdrs=False, hdrs=HEADERS, exception_handlers={AppError: app_error, Exception: unexpected},
                   secret_key="musicman", key_fname=None)
     rt = fh.route
 
@@ -104,5 +106,6 @@ def build_app(business_url: str | None = None, transport=None):
         await client.aclose()
 
     app = create_app("presentation", ready_check, lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
     app.mount("/", _same_origin_only(_swallow_after_response(fh)))
     return app

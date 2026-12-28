@@ -106,3 +106,21 @@ def test_cross_site_posts_are_refused(client, bus):
     ok = client.post("/files/move", data={"items": ["incoming|a.mp3"], "to_root": "music", "to_path": "x"},
                      headers={"Origin": "http://testserver"})
     assert ok.status_code == 200 and route.called
+
+
+def test_pages_load_no_scripts_from_the_internet(client, bus):
+    # the GUI must work from a browser on the home network even without internet access
+    import re
+    bus.get("/files").mock(return_value=httpx.Response(200, json={"items": [], "total": 0}))
+    html = client.get("/incoming").text
+    srcs = re.findall(r'<script[^>]*\bsrc="([^"]+)"', html)
+    assert srcs and all(s.startswith("/static/") for s in srcs), srcs
+    assert "/static/htmx.min.js" in srcs and "/static/sse.js" in srcs
+    assert '<meta charset="utf-8">' in html
+
+
+def test_bundled_scripts_are_served(client):
+    for name in ("htmx.min.js", "sse.js"):
+        r = client.get(f"/static/{name}")
+        assert r.status_code == 200 and "javascript" in r.headers["content-type"], name
+        assert len(r.content) > 1000

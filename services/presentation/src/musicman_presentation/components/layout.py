@@ -1,6 +1,5 @@
-from fasthtml.common import A, Div, Header, Li, Main, Nav, Script, Style, Title, Ul
+from fasthtml.common import A, Div, Header, Li, Main, Meta, Nav, Script, Style, Title, Ul
 
-SSE_EXT = "https://cdn.jsdelivr.net/npm/htmx-ext-sse@2.2.2/sse.js"
 NAV = [("/incoming", "Incoming"), ("/duplicates", "Duplicates"), ("/library", "Library"), ("/files", "Files"),
        ("/removed", "Removed"), ("/activity", "Activity")]
 
@@ -51,7 +50,9 @@ document.addEventListener("htmx:sendError", () => {
 });
 """
 
-HEADERS = (Script(src=SSE_EXT), Script(ERRORS_JS), Style(CSS))
+# htmx and its SSE extension are served from /static: the GUI must not need internet access
+HEADERS = (Meta(charset="utf-8"), Meta(name="viewport", content="width=device-width, initial-scale=1"),
+           Script(src="/static/htmx.min.js"), Script(src="/static/sse.js"), Script(ERRORS_JS), Style(CSS))
 
 
 def Spinner():
