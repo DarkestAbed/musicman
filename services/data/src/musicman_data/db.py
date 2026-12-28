@@ -1,11 +1,19 @@
 """SQLite access. One short-lived connection per request; WAL so reads don't block writes."""
 import os
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 MIGRATIONS = Path(__file__).parent / "migrations"
+
+
+def fold(s: str | None) -> str | None:
+    """Text for search: case-folded beyond ASCII (Ó = ó) and without accents (ó = o)."""
+    if s is None:
+        return None
+    return "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c))
 
 
 def db_path() -> str:
@@ -15,6 +23,7 @@ def db_path() -> str:
 def connect(path: str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path or db_path(), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.create_function("fold", 1, fold, deterministic=True)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")

@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from musicman_common.errors import AppError
 from pydantic import BaseModel
 
-from ..db import session
+from ..db import fold, session
 
 router = APIRouter(prefix="/files")
 
@@ -57,9 +57,11 @@ def row_to_record(row) -> dict:
     }
 
 
-def _derived(info: dict, tags: dict) -> dict:
+def _derived(info: dict, tags: dict, rel_path: str) -> dict:
     d = {k: tags.get(k) for k in INDEXED_TAGS}
     d["duration"] = info.get("duration")
+    d["search"] = fold(" ".join(v for v in (tags.get("title"), tags.get("artist"), tags.get("album"),
+                                             tags.get("album_artist"), rel_path) if v))
     return d
 
 
@@ -75,12 +77,13 @@ def upsert(items: list[FileUpsert]) -> list[dict]:
     out = []
     with session() as conn:
         for it in items:
-            d = _derived(it.info, it.tags)
+            d = _derived(it.info, it.tags, it.rel_path)
             conn.execute(
                 """INSERT INTO files (root, rel_path, size, mtime, status, info, tags, title, artist, album,
-                       album_artist, mb_recording_id, duration, fingerprint, acoustid_id)
+                       album_artist, mb_recording_id, duration, fingerprint, acoustid_id, search)
                    VALUES (:root, :rel_path, :size, :mtime, COALESCE(:status, 'new'), :info, :tags, :title,
-                       :artist, :album, :album_artist, :mb_recording_id, :duration, :fingerprint, :acoustid_id)
+                       :artist, :album, :album_artist, :mb_recording_id, :duration, :fingerprint, :acoustid_id,
+                       :search)
                    ON CONFLICT (root, rel_path) DO UPDATE SET
                        size = excluded.size, mtime = excluded.mtime,
                        status = COALESCE(:status, CASE files.status WHEN 'missing' THEN excluded.status
@@ -88,6 +91,7 @@ def upsert(items: list[FileUpsert]) -> list[dict]:
                        info = excluded.info, tags = excluded.tags, title = excluded.title,
                        artist = excluded.artist, album = excluded.album, album_artist = excluded.album_artist,
                        mb_recording_id = excluded.mb_recording_id, duration = excluded.duration,
+                       search = excluded.search,
                        fingerprint = COALESCE(excluded.fingerprint, files.fingerprint),
                        acoustid_id = COALESCE(excluded.acoustid_id, files.acoustid_id),
                        content_hash = NULL,
@@ -121,10 +125,8 @@ def list_files(root: str | None = None, status: str | None = None, q: str | None
         where.append("album = ?")
         args.append(album)
     if q:
-        like = f"%{q.lower()}%"
-        where.append("(lower(title) LIKE ? OR lower(artist) LIKE ? OR lower(album) LIKE ? "
-                     "OR lower(album_artist) LIKE ? OR lower(rel_path) LIKE ?)")
-        args.extend([like] * 5)
+        where.append("search LIKE ?")
+        args.append(f"%{fold(q)}%")
     clause = f"WHERE {' AND '.join(where)}" if where else ""
     limit = max(1, min(limit, 10000))
     with session() as conn:
@@ -192,7 +194,7 @@ def patch_file(file_id: int, body: FilePatch) -> dict:
             cols[k] = json.dumps(v) if k in ("info", "tags") else v
         info = changes.get("info", current["info"])
         tags = changes.get("tags", current["tags"])
-        cols.update(_derived(info, tags))
+        cols.update(_derived(info, tags, changes.get("rel_path", current["rel_path"])))
         sets = ", ".join(f"{k} = :{k}" for k in cols)
         if "root" in changes or "rel_path" in changes:
             # a record for a file that vanished from this path gives way to the file now moving there

@@ -95,3 +95,23 @@ def test_albums_grouped_by_album_artist(client, file_payload):
                  {"album_artist": "Solo", "album": "Three", "tracks": 1}]
     only = client.get("/files/albums", params={"root": "music", "album_artist": "Solo"}).json()
     assert [a["album"] for a in only] == ["Three"]
+
+
+def test_search_ignores_case_beyond_ascii(client, file_payload):
+    client.post("/files/upsert", json=[file_payload("x.mp3", tags={"title": "T", "artist": "Ólafur Arnalds"}),
+                                       file_payload("y.mp3", tags={"title": "Other", "artist": "Z"})])
+    r = client.get("/files", params={"q": "ólafur"}).json()
+    assert [i["rel_path"] for i in r["items"]] == ["x.mp3"]
+
+
+def test_search_ignores_accents(client, file_payload):
+    client.post("/files/upsert", json=[file_payload("x.mp3", tags={"title": "Hoppípolla", "artist": "Sigur Rós"})])
+    assert client.get("/files", params={"q": "hoppipolla"}).json()["total"] == 1
+    assert client.get("/files", params={"q": "SIGUR ROS"}).json()["total"] == 1
+
+
+def test_search_follows_tag_edits_and_moves(client, file_payload):
+    fid = client.post("/files/upsert", json=[file_payload("x.mp3")]).json()[0]["id"]
+    client.patch(f"/files/{fid}", json={"tags": {"title": "Ñandú"}, "rel_path": "Ríos/x.mp3"})
+    assert client.get("/files", params={"q": "nandu"}).json()["total"] == 1
+    assert client.get("/files", params={"q": "rios/"}).json()["total"] == 1

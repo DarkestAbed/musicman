@@ -26,3 +26,16 @@ def test_migrations_run_once(tmp_path):
     migrate(conn)
     migrate(conn)
     assert "files" in _tables(conn)
+
+
+def test_search_migration_backfills_existing_rows(tmp_path):
+    from musicman_data.db import MIGRATIONS
+    only_first = tmp_path / "m1"
+    only_first.mkdir()
+    (only_first / "001_init.sql").write_text((MIGRATIONS / "001_init.sql").read_text())
+    conn = connect(str(tmp_path / "m.db"))
+    migrate(conn, only_first)
+    conn.execute("INSERT INTO files (root, rel_path, artist) VALUES ('incoming', 'a.mp3', 'Sigur Rós')")
+    conn.commit()
+    migrate(conn)
+    assert conn.execute("SELECT search FROM files").fetchone()[0] == "sigur ros a.mp3"
