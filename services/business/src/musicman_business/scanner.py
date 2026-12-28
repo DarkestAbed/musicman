@@ -6,6 +6,7 @@ from pathlib import Path
 from musicman_common.errors import AppError
 
 from .deps import Deps
+from .layout import incoming_status
 from .metrics import FILES_SCANNED
 from .streaming import ItemResult
 from .tags.info import read_info
@@ -76,11 +77,23 @@ async def scan_one(deps: Deps, root: str, rel: str) -> ItemResult:
         snap = await asyncio.to_thread(file_snapshot, path)
     except AppError as exc:
         exc.detail = {**(exc.detail or {}), "path": rel}
+        if root == "incoming" and exc.kind in ("unreadable", "unsupported_format"):
+            await _record_unreadable(deps, path, rel, exc.message)
         raise
     FILES_SCANNED.labels(root).inc()
-    status = "library" if root == "music" else None
+    status = "library" if root == "music" else incoming_status(snap["tags"])
     rec = (await deps.data.upsert_files([{"root": root, "rel_path": rel, "status": status, **snap}]))[0]
     return ItemResult(rec["id"], rel, "Read")
+
+
+async def _record_unreadable(deps: Deps, path: Path, rel: str, reason: str) -> None:
+    """List an unreadable incoming file with status error and the reason, so the owner sees it on Incoming."""
+    try:
+        st = path.stat()
+    except OSError:
+        return
+    await deps.data.upsert_files([{"root": "incoming", "rel_path": rel, "status": "error", "size": st.st_size,
+                                   "mtime": st.st_mtime, "info": {"error": reason}, "tags": {}}])
 
 
 async def require_file(deps: Deps, rec: dict) -> Path:

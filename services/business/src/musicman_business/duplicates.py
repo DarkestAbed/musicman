@@ -6,7 +6,7 @@ from .quality import quality_key, winner_reason
 from .tags.model import AudioInfo, TagFields
 
 DURATION_TOLERANCE = 3.0
-INACTIVE = {"missing", "removed"}
+INACTIVE = {"missing", "removed", "error"}
 _FEAT = re.compile(r"\s*[\(\[]\s*(feat\.?|ft\.?|featuring)\b[^\)\]]*[\)\]]|\s+(feat\.?|ft\.?|featuring)\s.*$",
                    re.IGNORECASE)
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)

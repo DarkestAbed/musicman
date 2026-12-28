@@ -6,7 +6,7 @@ from musicman_common.errors import AppError
 from . import fileops
 from .activity import record
 from .deps import Deps
-from .layout import VARIOUS, library_rel_path
+from .layout import VARIOUS, incoming_status, library_rel_path
 from .scanner import file_snapshot, require_file
 from .tags.io import write_tags
 from .tags.model import TagFields
@@ -51,4 +51,6 @@ async def save_tags(deps: Deps, rec: dict, fields: TagFields, cover: bytes | Non
         fileops.prune_empty_dirs(src.parent, deps.roots.path("music"))
         path, rel = dst, new_rel
     snap = await asyncio.to_thread(file_snapshot, path)
+    if rec["root"] == "incoming":
+        snap["status"] = incoming_status(snap["tags"])
     return await deps.data.patch_file(rec["id"], rel_path=rel, **snap)

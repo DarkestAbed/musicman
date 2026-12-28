@@ -39,6 +39,12 @@ async def _load(deps: Deps, ids: list[int]) -> dict[int, dict]:
     return out
 
 
+async def _needs_review(deps: Deps, rec: dict) -> None:
+    """Suggestions found online wait for the owner: the incoming file goes back to needs review."""
+    if rec["root"] == "incoming":
+        await deps.data.patch_file(rec["id"], status="needs_review")
+
+
 async def _store_album(deps: Deps, rec: dict, release, track, candidates, file_ids: list[int]) -> ItemResult:
     if track is None:
         raise AppError("unmatched_track", "Couldn't match this file to a track on the album; pick it by hand", 422,
@@ -47,6 +53,7 @@ async def _store_album(deps: Deps, rec: dict, release, track, candidates, file_i
         [{"id": release.id, "title": release.title, "artist": release.artist, "date": release.date,
           "selected": True, "file_ids": file_ids}]
     await deps.data.add_suggestion(rec["id"], "musicbrainz", fields_from_track(release, track), cands)
+    await _needs_review(deps, rec)
     return ItemResult(rec["id"], rec["rel_path"], f"Matched to {release.title} – track {track.position}")
 
 
@@ -76,6 +83,7 @@ async def enrich(body: EnrichBody, deps: DepsDep):
         if acoustid_id:
             await deps.data.patch_file(fid, acoustid_id=acoustid_id)
         await deps.data.add_suggestion(fid, source, cands[0]["fields"], cands)
+        await _needs_review(deps, rec)
         f = cands[0]["fields"]
         return ItemResult(fid, rec["rel_path"], f"Found {f.get('artist', '?')} – {f.get('title', '?')}")
 

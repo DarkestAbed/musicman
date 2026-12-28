@@ -20,7 +20,7 @@ def test_scan_adds_new_files(client, roots, audio_samples, lines):
     files = client.get("/files", params={"root": "incoming"}).json()
     assert files["total"] == 2
     rec = next(f for f in files["items"] if f["rel_path"] == "b/y.flac")
-    assert rec["status"] == "new" and rec["tags"]["title"] == "Y" and rec["info"]["lossless"] is True
+    assert rec["status"] == "needs_review" and rec["tags"]["title"] == "Y" and rec["info"]["lossless"] is True
 
 
 def test_rescan_skips_unchanged(client, roots, audio_samples, lines, monkeypatch):

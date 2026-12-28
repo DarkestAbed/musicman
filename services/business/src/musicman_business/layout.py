@@ -46,6 +46,11 @@ def missing_required(t: TagFields) -> list[str]:
     return missing
 
 
+def incoming_status(tags: dict) -> str:
+    """An incoming file is ready when it has every tag the library path needs; otherwise it needs review."""
+    return "needs_review" if missing_required(TagFields(**tags)) else "ready"
+
+
 def library_rel_path(t: TagFields, ext: str) -> str:
     missing = missing_required(t)
     if missing:

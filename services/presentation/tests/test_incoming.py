@@ -44,3 +44,26 @@ def test_batch_summary_offers_a_refresh(client, bus, nd):
     from fasthtml.common import to_xml
     from musicman_presentation.components.progress import summary_view
     assert "Refresh" in to_xml(summary_view({"done": 3, "failed": 0, "failures": []}))
+
+
+def test_unreadable_file_shows_its_reason_instead_of_a_quality(client, bus):
+    bad = {"id": 7, "root": "incoming", "rel_path": "bad.mp3", "status": "error",
+           "info": {"error": "Couldn't read bad.mp3: unknown audio data"}, "tags": {}}
+    bus.get("/files").mock(return_value=httpx.Response(200, json={"items": [bad], "total": 1}))
+    r = client.get("/incoming")
+    assert "Couldn&#x27;t read bad.mp3: unknown audio data" in r.text or "Couldn't read bad.mp3" in r.text
+    assert "kbps" not in r.text
+
+
+def test_incoming_filters_by_status(client, bus):
+    route = bus.get("/files").mock(return_value=httpx.Response(200, json={"items": [], "total": 0}))
+    r = client.get("/incoming", params={"status": "needs_review"})
+    assert route.calls[0].request.url.params["status"] == "needs_review"
+    for label in ("Needs review", "Ready", "Duplicate", "Error"):
+        assert label in r.text
+
+
+def test_incoming_status_filter_ignores_unknown_values(client, bus):
+    route = bus.get("/files").mock(return_value=httpx.Response(200, json={"items": [], "total": 0}))
+    client.get("/incoming", params={"status": "removed"})
+    assert "needs_review" in route.calls[0].request.url.params["status"]

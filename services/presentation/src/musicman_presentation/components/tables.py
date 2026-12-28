@@ -1,11 +1,11 @@
-from fasthtml.common import Input, Span, Table, Tbody, Td, Th, Thead, Tr
+from fasthtml.common import Div, Input, Span, Table, Tbody, Td, Th, Thead, Tr
 
 CODEC = {"mp3": "MP3", "aac": "AAC", "alac": "ALAC", "flac": "FLAC", "vorbis": "Ogg Vorbis", "opus": "Opus",
          "pcm": "WAV", "wma": "WMA"}
 
 
 def quality_label(info: dict | None) -> str:
-    if not info:
+    if not info or not info.get("codec"):
         return ""
     name = CODEC.get(info.get("codec", ""), (info.get("codec") or "").upper())
     if info.get("lossless"):
@@ -15,6 +15,12 @@ def quality_label(info: dict | None) -> str:
 
 def Badge(status: str):
     return Span(status.replace("_", " "), cls=f"badge {status}")
+
+
+def StatusReason(f: dict):
+    """Why a file is in error (e.g. unreadable audio), shown under its badge."""
+    reason = (f.get("info") or {}).get("error")
+    return Div(reason, cls="muted small") if f.get("status") == "error" and reason else None
 
 
 def FileTable(items: list[dict], selectable: bool = True):
@@ -28,5 +34,5 @@ def FileTable(items: list[dict], selectable: bool = True):
             Td(Input(type="checkbox", name="ids", value=str(f["id"]))) if selectable else None,
             Td(t.get("title") or Span("(no title)", cls="muted")), Td(t.get("artist") or ""),
             Td(t.get("album") or ""), Td(quality_label(f.get("info"))), Td(f["rel_path"], cls="muted"),
-            Td(Badge(f["status"]))))
+            Td(Badge(f["status"]), StatusReason(f))))
     return Table(Thead(head), Tbody(*rows))

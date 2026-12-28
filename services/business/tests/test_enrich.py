@@ -268,3 +268,15 @@ def test_accept_batch_writes_suggested_values(eclient, audio_samples, roots, lin
     assert t.album == "Album" and t.mb_recording_id == "rec-1" and t.genre == "Pop"
     sugs = eclient.get(f"/files/{ids['s.mp3']}/edit").json()["suggestions"]
     assert not [s for s in sugs if s["source"] == "musicbrainz"]  # no longer pending
+
+
+@respx.mock
+def test_suggestions_found_online_put_a_ready_file_back_in_review(eclient, audio_samples, roots, lines):
+    ids = _scan_files(eclient, audio_samples, roots, [("s.mp3", {"title": "Song", "artist": "A", "album": "B",
+                                                               "track_no": 1})])
+    respx.get(f"{MB}/recording").mock(return_value=httpx.Response(200, json={"recordings": [
+        {"id": "rec-9", "score": 95, "title": "Song", "length": 2000,
+         "artist-credit": [{"name": "A", "joinphrase": "", "artist": {"id": "a-id"}}], "releases": []}]}))
+    assert eclient.get(f"/files/{ids['s.mp3']}").json()["status"] == "ready"
+    assert lines(eclient.post("/enrich", json={"file_ids": [ids["s.mp3"]]}))[-1]["done"] == 1
+    assert eclient.get(f"/files/{ids['s.mp3']}").json()["status"] == "needs_review"

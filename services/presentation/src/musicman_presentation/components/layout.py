@@ -20,6 +20,9 @@ th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8883;
 .badge { font-size: .75rem; padding: .1rem .4rem; border-radius: 4px; background: #8883; }
 .badge.duplicate, .badge.error, .badge.missing { background: #b0002055; }
 .badge.ready, .badge.library { background: #2a8a3a55; }
+.small { font-size: .8rem; }
+.actions .current { font-weight: 600; }
+.badge.needs_review { background: #c8900055; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: .6rem 0; }
 .row-ok { color: #2a8a3a; } .row-failed { color: #b00020; }
 .htmx-indicator { display: none; } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: inline; }
