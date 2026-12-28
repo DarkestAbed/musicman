@@ -17,9 +17,9 @@ from starlette.staticfiles import StaticFiles
 from .client import BusinessClient
 from .components.errors import ErrorBanner, ServiceDown
 from .components.layout import HEADERS, Page
-from .pages import activity, batch, duplicates, edit, files, incoming, library, removed, upload
+from .pages import activity, batch, copy, duplicates, edit, files, incoming, library, removed, upload
 
-PAGES = [batch, incoming, removed, edit, library, duplicates, files, activity, upload]
+PAGES = [batch, incoming, removed, edit, library, duplicates, files, activity, upload, copy]
 log = logging.getLogger("musicman.errors")
 
 

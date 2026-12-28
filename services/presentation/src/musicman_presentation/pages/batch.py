@@ -17,6 +17,12 @@ def _body(action: str, form) -> tuple[str, dict, int | None] | None:
     if action == "reorganise":
         return "/library/reorganise", {"album_artist": form.get("album_artist") or None,
                                        "album": form.get("album") or None}, int(form.get("count") or 0) or None
+    if action == "copy-library":
+        from .copy import is_empty, selection_from_form
+        sel = selection_from_form(form)
+        return None if is_empty(sel) else ("/library/copy", {"selection": sel, "dest_root": form.get("dest_root"),
+                                                             "dest_path": form.get("dest_path", "")},
+                                           int(form.get("count") or 0) or None)
     if action == "copy":
         items = [dict(zip(("root", "path"), s.split("|", 1), strict=True)) for s in form.getlist("items")
                  if "|" in s]
