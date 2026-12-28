@@ -94,3 +94,10 @@ def fsynced(monkeypatch):
         return real(fd)
     monkeypatch.setattr(os, "fsync", spy)
     return seen
+
+
+@pytest.fixture
+def on_drive(monkeypatch):
+    """Pretend every folder below the media root is a mounted drive (tests run on one filesystem)."""
+    from musicman_business import copyout
+    monkeypatch.setattr(copyout, "on_a_drive", lambda folder, media_root: folder.resolve() != media_root.resolve())
