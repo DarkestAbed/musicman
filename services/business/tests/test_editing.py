@@ -96,3 +96,12 @@ def test_editing_a_compilation_track_keeps_it_in_various_artists():
     rec = {"root": "music", "rel_path": "Various Artists/Greatest Hits/01 - Song.mp3"}
     fields = T(title="Song", artist="P", album="Greatest Hits", track_no=1, genre="Pop")
     assert planned_library_path(rec, fields, ".mp3") is None
+
+
+def test_edit_view_says_whether_the_file_can_hold_tags(client, audio_samples, roots):
+    audio_samples("x.aac", dest_dir=roots.path("incoming"))
+    fid, _ = _file(client, audio_samples, roots)
+    client.post("/scan/incoming")
+    items = {f["rel_path"]: f["id"] for f in client.get("/files", params={"root": "incoming"}).json()["items"]}
+    assert client.get(f"/files/{fid}/edit").json()["taggable"] is True
+    assert client.get(f"/files/{items['x.aac']}/edit").json()["taggable"] is False

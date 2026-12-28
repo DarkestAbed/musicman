@@ -71,6 +71,12 @@ def single_view(view: dict):
         cover = Div(Img(src=cover_sug["fields"]["cover_url"], width="160", alt="Suggested cover"),
                     Label(Input(type="checkbox", name="use_cover", value=str(cover_sug["id"]),
                                 checked=not rec["info"].get("has_cover")), " Embed this cover"))
+    if view.get("taggable") is False:
+        return Div(P(Strong(rec["rel_path"]), " · ", quality_label(rec.get("info")), " · ", rec["root"],
+                     cls="muted"),
+                   Div(cls="warning")(P("This is a raw AAC file, which can't hold tags. Convert it to .m4a "
+                                        "(same audio, no re-encoding: ffmpeg -i in.aac -c copy out.m4a), "
+                                        "put that in incoming and scan again.")))
     form = Form(hx_post=f"/edit/{rec['id']}/save", hx_target="#result")(
         Table(Thead(Tr(Th("Field"), Th("Current"), Th("Suggested"), Th("Save as"))), Tbody(*rows)),
         Label(Input(type="checkbox", name="compilation", checked=current.get("compilation")), " Compilation"),

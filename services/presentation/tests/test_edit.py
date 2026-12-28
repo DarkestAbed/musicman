@@ -121,3 +121,12 @@ def test_batch_edit_reviews_suggestions_side_by_side(client, bus, rec, nd, sse):
     token = started.text.split('sse-connect="/batch/stream/')[1].split('"')[0]
     client.get(f"/batch/stream/{token}")
     assert json.loads(route.calls[0].request.content) == {"file_ids": [1, 2]}
+
+
+def test_untaggable_file_explains_why_and_offers_no_save(client, bus, rec):
+    payload = _edit_payload(rec) | {"taggable": False}
+    payload["file"] = payload["file"] | {"rel_path": "a.aac"}
+    bus.get("/files/1/edit").mock(return_value=httpx.Response(200, json=payload))
+    r = client.get("/edit", params={"ids": "1"})
+    assert "can&#x27;t hold tags" in r.text or "can't hold tags" in r.text
+    assert ".m4a" in r.text and "Save tags" not in r.text

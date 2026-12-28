@@ -11,7 +11,7 @@ from ..layout import missing_required
 from ..scanner import require_file
 from ..streaming import ItemResult, stream_batch
 from ..tags.cleanup import cleanup_suggestions
-from ..tags.io import read_tags
+from ..tags.io import read_tags, taggable
 from ..tags.model import TagFields
 
 router = APIRouter()
@@ -72,7 +72,7 @@ async def edit_view(file_id: int, deps: DepsDep):
     fix = cleanup_suggestions(current)
     if fix:
         await deps.data.add_suggestion(file_id, "cleanup", fix)
-    return {"file": rec, "current": current.model_dump(),
+    return {"file": rec, "current": current.model_dump(), "taggable": await asyncio.to_thread(taggable, path),
             "suggestions": await deps.data.list_suggestions(file_id)}
 
 

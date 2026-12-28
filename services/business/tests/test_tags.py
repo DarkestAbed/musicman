@@ -5,6 +5,7 @@ import pytest
 from musicman_business.tags.info import read_info
 from musicman_business.tags.io import UnsupportedFormat, read_cover, read_tags, write_tags
 from musicman_business.tags.model import TagFields
+from musicman_common.errors import AppError
 from mutagen.id3 import ID3, TPE1, TRCK
 
 PNG_1PX = base64.b64decode(
@@ -190,3 +191,12 @@ def test_write_tags_reaches_disk_before_returning(audio_samples, fsynced):
     write_tags(p, TagFields(title="durable"))
     assert p.stat().st_ino in fsynced            # the new contents
     assert p.parent.stat().st_ino in fsynced     # the rename that put them in place
+
+
+def test_raw_aac_says_it_cannot_hold_tags_and_is_left_untouched(audio_samples):
+    p = audio_samples("x.aac")
+    before = p.read_bytes()
+    with pytest.raises(AppError) as e:
+        write_tags(p, TagFields(title="x"))
+    assert e.value.kind == "untaggable" and ".m4a" in e.value.message
+    assert p.read_bytes() == before and not list(p.parent.glob(".*musicman-tmp"))

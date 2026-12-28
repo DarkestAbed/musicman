@@ -55,6 +55,7 @@ _SAMPLES = {
     "x.opus": ["-c:a", "libopus", "-b:a", "128k"],
     "x.wav": ["-c:a", "pcm_s16le"],
     "x.wma": ["-c:a", "wmav2", "-b:a", "192k"],
+    "x.aac": ["-c:a", "aac", "-b:a", "128k", "-f", "adts"],   # raw AAC: audio frames, no tag container
 }
 
 

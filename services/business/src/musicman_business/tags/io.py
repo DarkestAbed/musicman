@@ -7,6 +7,7 @@ from pathlib import Path
 import mutagen
 from musicman_common.errors import AppError
 from mutagen._vorbis import VCommentDict
+from mutagen.aac import AAC
 from mutagen.asf import ASF
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import (
@@ -60,6 +61,11 @@ def _open(path: Path):
     if f is None:
         raise AppError("unreadable", f"Couldn't read {path.name}: unknown audio data", 422, {"path": str(path)})
     return f
+
+
+def taggable(path: Path) -> bool:
+    """False for formats with nowhere to store tags (raw AAC/ADTS streams)."""
+    return not isinstance(_open(path), AAC)
 
 
 def family(f) -> str:
@@ -441,6 +447,10 @@ def write_tags(path: Path, fields: TagFields, cover: bytes | None = None) -> Non
     Fields the owner didn't change are left byte-for-byte alone, so extra values (a second genre, a
     second MusicBrainz ID) and frames we don't model survive an edit.
     """
+    if not taggable(path):
+        raise AppError("untaggable", f"{path.name} is raw AAC, which can't hold tags. Convert it to .m4a "
+                       "(same audio, no re-encoding, e.g. ffmpeg -i in.aac -c copy out.m4a) and scan again.",
+                       422, {"path": str(path)})
     fields = normalise(fields)
     changed = changed_groups(read_tags(path), fields)
     tmp = tmp_path_for(path)
