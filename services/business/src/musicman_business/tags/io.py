@@ -1,6 +1,5 @@
 """Read and write tags with mutagen. Three families: ID3 (MP3/WAV/AIFF), MP4 atoms, Vorbis comments; plus ASF."""
 import base64
-import os
 import secrets
 import shutil
 from pathlib import Path
@@ -32,6 +31,7 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from ..durable import replace_durably
 from .model import TagFields
 
 AUDIO_EXTS = {".mp3", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", ".aiff", ".aif", ".wma"}
@@ -465,7 +465,7 @@ def write_tags(path: Path, fields: TagFields, cover: bytes | None = None) -> Non
         else:
             _write_vorbis(f, f.tags, fields, cover, changed)
             f.save()
-        os.replace(tmp, path)
+        replace_durably(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()

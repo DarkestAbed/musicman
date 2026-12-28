@@ -1,5 +1,6 @@
 """File manager: browse configured folders, move and copy, upload into incoming."""
 import asyncio
+import os
 from datetime import date
 from pathlib import Path, PurePosixPath
 
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from .. import fileops
 from ..activity import record
 from ..deps import Deps, DepsDep
+from ..durable import fsync_dir
 from ..layout import MAX_COMPONENT_BYTES, sanitize
 from ..scanner import scan_one
 from ..streaming import ItemResult, stream_batch
@@ -166,9 +168,12 @@ def _write_upload(upload: UploadFile, dst: Path) -> None:
         with open(tmp, "xb") as out:
             while chunk := upload.file.read(1024 * 1024):
                 out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
         if dst.exists():
             raise AppError("target_exists", f"{dst.name} already exists", 409, {"path": dst.name})
         tmp.rename(dst)
+        fsync_dir(dst.parent)
     finally:
         if tmp.exists():
             tmp.unlink()

@@ -79,3 +79,17 @@ def audio_samples(_sample_cache, tmp_path):
         shutil.copy(_sample_cache / name, dest)
         return dest
     return get
+
+
+@pytest.fixture
+def fsynced(monkeypatch):
+    """Spy on os.fsync: the set of inodes flushed to disk (files and folders) during the test."""
+    import os
+    real = os.fsync
+    seen: set[int] = set()
+
+    def spy(fd):
+        seen.add(os.fstat(fd).st_ino)
+        return real(fd)
+    monkeypatch.setattr(os, "fsync", spy)
+    return seen

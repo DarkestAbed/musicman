@@ -182,3 +182,11 @@ def test_write_tags_on_a_250_byte_name(audio_samples):
     p = audio_samples("x.mp3", as_name="t" * 246 + ".mp3")
     write_tags(p, TagFields(title="long"))
     assert read_tags(p).title == "long"
+
+
+def test_write_tags_reaches_disk_before_returning(audio_samples, fsynced):
+    # without fsync, a power cut right after a save can leave an empty file where the original was
+    p = audio_samples("x.flac")
+    write_tags(p, TagFields(title="durable"))
+    assert p.stat().st_ino in fsynced            # the new contents
+    assert p.parent.stat().st_ino in fsynced     # the rename that put them in place

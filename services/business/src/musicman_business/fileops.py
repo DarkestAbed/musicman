@@ -14,6 +14,7 @@ from pathlib import Path
 
 from musicman_common.errors import AppError
 
+from .durable import fsync_dir
 from .paths import Roots
 from .tags.io import TMP_SUFFIX, tmp_path_for
 
@@ -56,6 +57,7 @@ def _copy_verified(src: Path, dst: Path) -> None:
         if dst.exists():
             raise AppError("target_exists", f"Something already exists at {dst.name}", 409, {"path": str(dst)})
         os.replace(tmp, dst)
+        fsync_dir(dst.parent)
     except AppError:
         raise
     except OSError as exc:

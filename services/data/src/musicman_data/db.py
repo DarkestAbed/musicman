@@ -21,15 +21,20 @@ def connect(path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
-def migrate(conn: sqlite3.Connection) -> None:
+def migrate(conn: sqlite3.Connection, folder: Path = MIGRATIONS) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version TEXT PRIMARY KEY)")
     done = {r[0] for r in conn.execute("SELECT version FROM schema_version")}
-    for sql in sorted(MIGRATIONS.glob("*.sql")):
+    for sql in sorted(folder.glob("*.sql")):
         if sql.stem in done:
             continue
-        with conn:
-            conn.executescript(sql.read_text())
-            conn.execute("INSERT INTO schema_version VALUES (?)", (sql.stem,))
+        # One explicit transaction per migration: executescript would otherwise commit statement by statement
+        version = sql.stem.replace("'", "''")
+        try:
+            conn.executescript(f"BEGIN;\n{sql.read_text()}\n;INSERT INTO schema_version VALUES ('{version}');\nCOMMIT;")
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
 
 
 @contextmanager

@@ -159,3 +159,9 @@ def test_sidecar_failure_after_track_moved_is_not_an_error(two, monkeypatch):
     monkeypatch.setattr(fileops, "_move_one", flaky)
     dst = fileops.move(src, b / "x.mp3", same_mount=False)
     assert dst.is_file() and not src.exists() and lrc.exists()
+
+
+def test_cross_mount_copy_flushes_the_destination_folder(two, fsynced):
+    _, b, src = two
+    dst = fileops.copy(src, b / "x.mp3")
+    assert dst.stat().st_ino in fsynced and b.stat().st_ino in fsynced

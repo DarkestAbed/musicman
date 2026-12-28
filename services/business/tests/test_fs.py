@@ -129,3 +129,10 @@ def test_upload_disk_full_reports_per_file(client, roots, audio_samples, monkeyp
     assert r.status_code == 200, r.text
     a, b = r.json()["results"]
     assert a["ok"] and not b["ok"] and "space" in b["error"]["message"].lower()
+
+
+def test_upload_reaches_disk_before_reporting_ok(client, roots, audio_samples, fsynced):
+    data = audio_samples("x.mp3").read_bytes()
+    res = client.post("/upload", files=[("files", ("d.mp3", io.BytesIO(data), "audio/mpeg"))]).json()["results"][0]
+    dst = roots.path("incoming") / res["path"]
+    assert dst.stat().st_ino in fsynced and dst.parent.stat().st_ino in fsynced
