@@ -1,6 +1,7 @@
+import json
 from urllib.parse import urlencode
 
-from fasthtml.common import H1, A, Button, Div, Form, Hidden, Input, Li, P, Small, Strong, Ul
+from fasthtml.common import H1, A, Button, Div, Form, Hidden, Input, Label, Li, P, Small, Strong, Ul
 
 from ..components.layout import Page, Spinner
 from ..components.tables import FileTable
@@ -18,6 +19,14 @@ def _rescan():
                   hx_target="#batch", type="button")
 
 
+def CopyButton(**kw):
+    return Button("Copy selected to a drive…", type="submit", **kw)
+
+
+def _tick(name: str, value: str):
+    return Input(type="checkbox", name=name, value=value)
+
+
 async def browse(client, album_artist: str | None):
     """Album artists, or one album artist's albums. Each level links one step down."""
     albums = await client.get("/library/albums", album_artist=album_artist)
@@ -25,16 +34,18 @@ async def browse(client, album_artist: str | None):
         counts: dict[str, int] = {}
         for a in albums:
             counts[a["album_artist"]] = counts.get(a["album_artist"], 0) + 1
-        items = [Li(A(name, href="/library?" + urlencode({"album_artist": name})),
+        items = [Li(_tick("album_artist_sel", name), " ", A(name, href="/library?" + urlencode({"album_artist": name})),
                     Small(f" {n} album{'s' if n != 1 else ''}", cls="muted")) for name, n in counts.items()]
         title, reorg = "Library", "/library/reorganise"
     else:
-        items = [Li(A(a["album"], href="/library?" + urlencode({"album_artist": album_artist, "album": a["album"]})),
+        items = [Li(_tick("album_sel", json.dumps([album_artist, a["album"]], ensure_ascii=False)), " ",
+                    A(a["album"], href="/library?" + urlencode({"album_artist": album_artist, "album": a["album"]})),
                     Small(f" {a['tracks']} tracks", cls="muted")) for a in albums]
         title, reorg = f"Library · {album_artist}", "/library/reorganise?" + urlencode({"album_artist": album_artist})
     return Page("Library", H1(title), _search(), Div(cls="actions")(_rescan(), A("Reorganise…", href=reorg),
                                                                      Spinner()),
-                Ul(*items) if items else P("Nothing in the library yet."), Div(id="batch"), active="/library")
+                Form(action="/copy", method="get")(Div(cls="actions")(CopyButton()), Ul(*items))
+                if items else P("Nothing in the library yet."), Div(id="batch"), active="/library")
 
 
 def register(rt, client):
@@ -60,7 +71,12 @@ def register(rt, client):
                                    hx_confirm="Move the selected files to removed?"),
                             Button("Rescan library", hx_post="/batch/start",
                                    hx_vals='{"action": "scan", "root": "music"}', hx_target="#batch", type="button"),
-                            A("Reorganise…", href=reorg), Spinner()),
+                            A("Reorganise…", href=reorg), CopyButton(formaction="/copy", formmethod="get"),
+                            Spinner()),
+                        Label(Input(type="checkbox", name="all_matches", value="1"),
+                              f" Select all {data['total']} matches (for copying)") if data["total"] else None,
+                        *[Hidden(name=n, value=v) for n, v in (("q", q), ("scope_album_artist", album_artist),
+                                                               ("scope_album", album)) if v],
                         FileTable(data["items"])),
                     Pager("/library?" + (urlencode(scope) + "&" if scope else ""), page, data["total"]),
                     Div(id="batch"), active="/library")

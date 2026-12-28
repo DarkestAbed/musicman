@@ -44,3 +44,26 @@ def test_album_artist_lists_albums_with_scoped_reorganise(client, bus):
     assert dict(route.calls[0].request.url.params)["album_artist"] == "AA"
     assert 'href="/library?album_artist=AA&amp;album=One"' in r.text and "10 tracks" in r.text
     assert 'href="/library/reorganise?album_artist=AA"' in r.text
+
+
+def test_album_artists_have_checkboxes_and_copy_button(client, bus):
+    bus.get("/library/albums").mock(return_value=httpx.Response(200, json=[
+        {"album_artist": "AC/DC", "album": "Back in Black", "tracks": 10}]))
+    r = client.get("/library")
+    assert 'name="album_artist_sel" value="AC/DC"' in r.text
+    assert "Copy selected to a drive" in r.text and 'action="/copy"' in r.text
+
+
+def test_albums_have_checkboxes(client, bus):
+    bus.get("/library/albums").mock(return_value=httpx.Response(200, json=ALBUMS[:2]))
+    r = client.get("/library", params={"album_artist": "AA"})
+    assert 'name="album_sel" value=\'["AA", "One"]\'' in r.text
+    assert "Copy selected to a drive" in r.text
+
+
+def test_track_list_offers_select_all_matches(client, bus, rec):
+    bus.get("/files").mock(return_value=httpx.Response(200, json={
+        "items": [rec(1) | {"root": "music", "status": "library"}], "total": 250}))
+    r = client.get("/library", params={"q": "beat"})
+    assert "Select all 250 matches" in r.text and 'name="all_matches"' in r.text
+    assert 'name="q" value="beat"' in r.text and 'formaction="/copy"' in r.text
