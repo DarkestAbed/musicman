@@ -151,3 +151,100 @@ def test_anything_else_at_the_target_is_a_conflict(client, audio_samples, roots,
     (dest / "AA/Al/01 - Song.mp3").write_bytes(b"someone else")   # newer and different
     (dest / "AA/Al/02 - Two.mp3").mkdir()                          # a folder in the way
     assert _preview(client, file_ids=list(ids.values()))["conflicts"] == 2
+
+
+# ---- the streamed copy ----
+
+def _copy(client, lines, ids):
+    return lines(client.post("/library/copy", json={"selection": {"file_ids": ids}, **DEST}))
+
+
+def _items(out):
+    return [r for r in out if r["type"] == "item"]
+
+
+def test_copy_puts_tracks_in_library_layout_under_the_chosen_folder(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    out = _copy(client, lines, list(ids.values()))
+    assert out[-1]["done"] == 2 and out[-1]["failed"] == 0, out
+    for rel in ids:
+        assert (dest / rel).read_bytes() == (roots.path("music") / rel).read_bytes()
+    assert (roots.path("music") / "AA/Al/01 - Song.mp3").exists()   # the library is only read
+
+
+def test_recopy_skips_and_never_rewrites(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    rel = "AA/Al/01 - Song.mp3"
+    _copy(client, lines, [ids[rel]])
+    before = (dest / rel).stat().st_mtime_ns
+    out = _copy(client, lines, [ids[rel]])
+    assert [r["message"] for r in _items(out)] == ["Already there"]
+    assert (dest / rel).stat().st_mtime_ns == before
+
+
+def test_older_version_is_reported_and_left_alone(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    rel = "AA/Al/01 - Song.mp3"
+    _copy(client, lines, [ids[rel]])
+    old = (dest / rel).read_bytes()
+    t = (roots.path("music") / rel).stat().st_mtime + 60
+    os.utime(roots.path("music") / rel, (t, t))
+    row = _items(_copy(client, lines, [ids[rel]]))[0]
+    assert row["ok"] and row["message"] == "Older version on the drive; not replaced"
+    assert (dest / rel).read_bytes() == old
+
+
+def test_conflict_is_a_row_error_and_nothing_is_overwritten(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    rel = "AA/Al/01 - Song.mp3"
+    (dest / "AA/Al").mkdir(parents=True)
+    (dest / rel).write_bytes(b"someone else")
+    out = _copy(client, lines, list(ids.values()))
+    row = next(r for r in _items(out) if r["path"] == rel)
+    assert not row["ok"] and row["error"]["kind"] == "target_exists"
+    assert (dest / rel).read_bytes() == b"someone else" and out[-1]["done"] == 1
+
+
+def test_not_enough_space_refuses_before_writing(client, audio_samples, roots, dest, monkeypatch):
+    ids = _two_tracks(client, audio_samples, roots)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(100, 90, 10))
+    r = client.post("/library/copy", json={"selection": {"file_ids": list(ids.values())}, **DEST})
+    err = r.json()["error"]
+    assert r.status_code == 507 and err["kind"] == "insufficient_space"
+    assert err["detail"]["needed"] > 10 and err["detail"]["free"] == 10
+    assert not list(dest.rglob("*.mp3"))
+
+
+def test_sidecars_travel_and_are_never_overwritten(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    (roots.path("music") / "AA/Al/01 - Song.lrc").write_text("la la")
+    (roots.path("music") / "AA/Al/02 - Two.lrc").write_text("two")
+    (dest / "AA/Al").mkdir(parents=True)
+    (dest / "AA/Al/01 - Song.lrc").write_text("mine")
+    out = _copy(client, lines, list(ids.values()))
+    assert out[-1]["failed"] == 0, out
+    assert (dest / "AA/Al/01 - Song.mp3").exists() and (dest / "AA/Al/01 - Song.lrc").read_text() == "mine"
+    assert (dest / "AA/Al/02 - Two.lrc").read_text() == "two"
+
+
+def test_drive_removed_mid_batch_fails_the_rest_fast(client, audio_samples, roots, dest, lines, monkeypatch):
+    from musicman_business import copyout
+    ids = _two_tracks(client, audio_samples, roots)
+    calls = {"n": 0}
+
+    def flaky(folder, media_root):
+        calls["n"] += 1
+        return calls["n"] <= 2   # planning and the first track see the drive; then it's gone
+    monkeypatch.setattr(copyout, "on_a_drive", flaky)
+    out = _items(_copy(client, lines, list(ids.values())))
+    assert out[0]["ok"] and out[1]["error"]["kind"] == "destination_gone"
+
+
+def test_activity_has_one_entry_per_copied_track_and_a_summary(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    _copy(client, lines, list(ids.values()))
+    acts = client.get("/activity", params={"action": "copy"}).json()["items"]
+    per_track = [a for a in acts if a["src"]]
+    assert sorted(a["dst"] for a in per_track) == ["media/K/MUSIC/AA/Al/01 - Song.mp3",
+                                                   "media/K/MUSIC/AA/Al/02 - Two.mp3"]
+    assert any("2 copied, 0 skipped, 0 older, 0 failed" in (a["dst"] or "") for a in acts if not a["src"])
