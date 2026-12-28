@@ -26,6 +26,16 @@ Open `http://<LAN_IP>:<PORT>`. Binding to the Tailscale IP needs `tailscaled` ru
 On a host where Docker enforces SELinux labels (`docker info` lists `name=selinux`), add `:z` to the
 business and data volume lines in `compose.yaml`, or the containers can't read the folders.
 
+## Copy music to a drive
+
+Plug the drive (a USB stick, an MP3/MP4 player) into the server. On the Library page tick album artists,
+albums or tracks (or "Select all N matches" on a search), click **Copy selected to a drive…**, open the
+drive's music folder (each device has its own convention, e.g. `MUSIC/`; you can create one with New folder)
+and click **Copy here**. Files land there in the library layout (`Album Artist/Album/NN - Title.ext`), as
+they are (no conversion). musicman never deletes or overwrites anything on the drive: files already there
+are skipped, older copies of retagged tracks are reported for you to delete on the device, and a copy that
+won't fit is refused before it starts. Folders under Removable media must be on a plugged-in drive.
+
 ## Observability
 
 - Logs: one JSON object per line on stdout (`docker compose logs`), each with `request_id`; one ID follows a

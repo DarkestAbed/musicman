@@ -39,6 +39,14 @@ curl -fsS "http://127.0.0.1:18003/library?album_artist=Smoke+Artist" | grep -q "
   || fail "library lists album"
 curl -fsS "http://127.0.0.1:18003/library?album_artist=Smoke+Artist&album=Smoke+Album" | grep -q "Smoke Song" \
   || fail "library album lists track"
+mkdir -p "$T/targets/stick"
+COPY="{\"selection\": {\"file_ids\": [$ID]}, \"dest_root\": \"target:stick\", \"dest_path\": \"\"}"
+curl -fsS -X POST http://127.0.0.1:18002/library/copy -H 'content-type: application/json' -d "$COPY" \
+  | tail -1 | jq -e '.done == 1 and .failed == 0' >/dev/null || fail "copy to a target"
+[ -f "$T/targets/stick/Smoke Artist/Smoke Album/01 - Smoke Song.mp3" ] || fail "copied file not in library layout"
+curl -fsS -X POST http://127.0.0.1:18002/library/copy -H 'content-type: application/json' -d "$COPY" \
+  | head -1 | jq -e '.message == "Already there"' >/dev/null || fail "re-copy should skip"
+curl -fsS "http://127.0.0.1:18003/copy?ids=$ID&dest_root=target:stick" | grep -q "Copy here" || fail "copy page"
 curl -fsS -X POST http://127.0.0.1:18002/files/remove -H 'content-type: application/json' \
   -d "{\"file_ids\": [$ID]}" >/dev/null
 [ -f "$T/removed/music/Smoke Artist/Smoke Album/01 - Smoke Song.mp3" ] || fail "remove"
