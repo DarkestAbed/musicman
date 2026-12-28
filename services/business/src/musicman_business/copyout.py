@@ -4,11 +4,52 @@ musicman knows nothing about devices: the owner picks the destination folder, an
 the library layout. Nothing on a destination is ever deleted or overwritten.
 """
 import os
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from musicman_common.errors import AppError
+from pydantic import BaseModel
 
+from .deps import Deps
 from .paths import Roots
+
+MTIME_SLACK = 2.0   # FAT stores modification times to 2 s
+Outcome = Literal["copy", "skip", "older", "conflict"]
+
+
+class AlbumRef(BaseModel):
+    album_artist: str
+    album: str
+
+
+class Query(BaseModel):
+    q: str | None = None
+    album_artist: str | None = None
+    album: str | None = None
+
+
+class Selection(BaseModel):
+    file_ids: list[int] = []
+    albums: list[AlbumRef] = []
+    album_artists: list[str] = []
+    query: Query | None = None
+
+
+class CopyRequest(BaseModel):
+    selection: Selection
+    dest_root: str
+    dest_path: str = ""
+
+
+@dataclass
+class PlannedTrack:
+    rec: dict
+    src: Path
+    dst: Path
+    rel: str
+    outcome: Outcome
+    size: int
 
 
 def is_copy_root(root: str) -> bool:
@@ -34,3 +75,65 @@ def destination(roots: Roots, root: str, path: str) -> Path:
     if not os.access(folder, os.W_OK):
         raise AppError("not_writable", "musicman can't write to that folder", 403, {"root": root, "path": path})
     return folder
+
+
+def _is_library(rec: dict) -> bool:
+    return rec.get("root") == "music" and rec.get("status") == "library"
+
+
+async def expand(deps: Deps, sel: Selection) -> list[dict]:
+    """Every library track the selection names, once each, by library path."""
+    found: dict[int, dict] = {}
+
+    async def add_all(**filters) -> None:
+        for rec in await deps.data.all_files(root="music", status="library", **filters):
+            found[rec["id"]] = rec
+    for name in sel.album_artists:
+        await add_all(album_artist=name)
+    for a in sel.albums:
+        await add_all(album_artist=a.album_artist, album=a.album)
+    if sel.query is not None:
+        await add_all(**{k: v for k, v in sel.query.model_dump().items() if v})
+    for fid in sel.file_ids:
+        if fid in found:
+            continue
+        try:
+            rec = await deps.data.get_file(fid)
+        except AppError:
+            continue
+        if _is_library(rec):
+            found[fid] = rec
+    return sorted((r for r in found.values() if _is_library(r)), key=lambda r: r["rel_path"])
+
+
+def outcome_for(src: Path, dst: Path) -> Outcome:
+    if not dst.exists() and not dst.is_symlink():
+        return "copy"
+    if not dst.is_file() or dst.is_symlink():
+        return "conflict"
+    s, d = src.stat(), dst.stat()
+    if s.st_size == d.st_size and abs(s.st_mtime - d.st_mtime) <= MTIME_SLACK:
+        return "skip"
+    if d.st_mtime < s.st_mtime - MTIME_SLACK:
+        return "older"
+    return "conflict"
+
+
+def plan(roots: Roots, records: list[dict], dest_root: str, dest_path: str) -> list[PlannedTrack]:
+    """What would happen to each track (blocking: call in a thread). Writes nothing."""
+    out = []
+    for rec in records:
+        rel = rec["rel_path"]
+        src = roots.resolve("music", rel)
+        if not src.is_file():
+            continue
+        dst = roots.resolve(dest_root, (PurePosixPath(dest_path) / rel).as_posix() if dest_path else rel)
+        out.append(PlannedTrack(rec, src, dst, rel, outcome_for(src, dst), src.stat().st_size))
+    return out
+
+
+def summary(planned: list[PlannedTrack], free: int) -> dict:
+    count = {o: sum(1 for t in planned if t.outcome == o) for o in ("copy", "skip", "older", "conflict")}
+    return {"tracks": len(planned), "bytes_total": sum(t.size for t in planned),
+            "bytes_to_copy": sum(t.size for t in planned if t.outcome == "copy"),
+            "skipped": count["skip"], "older": count["older"], "conflicts": count["conflict"], "free": free}

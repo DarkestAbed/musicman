@@ -1,4 +1,5 @@
 """Copy library music to a drive: destination folders, free space, preview and the streamed copy."""
+import asyncio
 import shutil
 from pathlib import PurePosixPath
 
@@ -37,3 +38,16 @@ async def mkdir(body: MkdirBody, deps: DepsDep):
 async def space(root: str, deps: DepsDep, path: str = ""):
     folder = copyout.destination(deps.roots, root, path)
     return {"free": shutil.disk_usage(folder).free}
+
+
+async def _planned(body: copyout.CopyRequest, deps) -> tuple[list[copyout.PlannedTrack], int]:
+    folder = copyout.destination(deps.roots, body.dest_root, body.dest_path)
+    records = await copyout.expand(deps, body.selection)
+    planned = await asyncio.to_thread(copyout.plan, deps.roots, records, body.dest_root, body.dest_path)
+    return planned, shutil.disk_usage(folder).free
+
+
+@router.post("/library/copy/preview")
+async def preview(body: copyout.CopyRequest, deps: DepsDep):
+    planned, free = await _planned(body, deps)
+    return copyout.summary(planned, free)
