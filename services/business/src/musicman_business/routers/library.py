@@ -174,9 +174,21 @@ async def reorganise_preview(body: Scope, deps: DepsDep):
     return await reorganise.plan(deps, body.album_artist, body.album)
 
 
+async def _park(deps: Deps, m: dict) -> str:
+    src = deps.roots.resolve("music", m["from"])
+    spot = fileops.free_name(src.with_name(f"{src.stem} (moving){src.suffix}"))
+    await asyncio.to_thread(fileops.move, src, spot, same_mount=True)
+    rel = spot.relative_to(deps.roots.path("music")).as_posix()
+    await deps.data.patch_file(m["file_id"], rel_path=rel)
+    return rel
+
+
 @router.post("/library/reorganise")
 async def reorganise_run(body: Scope, deps: DepsDep):
     p = await reorganise.plan(deps, body.album_artist, body.album)
+    for m in p["moves"]:
+        if m["park"]:  # a cycle: rename this file out of the way first (visible, so a later run can finish it)
+            m["from"] = await _park(deps, m)
     work = [("move", m) for m in p["moves"]] + [("collision", c) for c in p["collisions"]]
 
     async def handle(item) -> ItemResult:

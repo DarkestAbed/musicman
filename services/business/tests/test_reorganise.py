@@ -47,3 +47,33 @@ def test_reorganise_executes_and_prunes(client, audio_samples, roots, lines):
     assert not (roots.path("music") / "misc" / "track2.mp3").exists()
     assert (roots.path("music") / "misc" / "notags.mp3").exists()
     assert len(client.get("/duplicates").json()) == 1
+
+
+def _titles_at(roots, *rels):
+    from musicman_business.tags.io import read_tags
+    return [read_tags(roots.path("music") / r).title for r in rels]
+
+
+def test_swapped_paths_are_moves_not_collisions(client, audio_samples, roots, lines):
+    # each file sits where the other belongs: A→B while B→A
+    _lib(client, audio_samples, roots, "AA/Al/01 - One.mp3", track_no=2, title="Two")
+    _lib(client, audio_samples, roots, "AA/Al/02 - Two.mp3", track_no=1, title="One")
+    client.post("/scan/music")
+    p = client.post("/library/reorganise/preview", json={}).json()
+    assert p["collisions"] == [] and len(p["moves"]) == 2
+    out = lines(client.post("/library/reorganise", json={}))
+    assert out[-1]["done"] == 2 and out[-1]["failed"] == 0, out
+    assert _titles_at(roots, "AA/Al/01 - One.mp3", "AA/Al/02 - Two.mp3") == ["One", "Two"]
+    assert client.get("/duplicates").json() == []
+    paths = sorted(f["rel_path"] for f in client.get("/files", params={"root": "music"}).json()["items"])
+    assert paths == ["AA/Al/01 - One.mp3", "AA/Al/02 - Two.mp3"]
+
+
+def test_a_chain_of_moves_runs_in_an_order_that_works(client, audio_samples, roots, lines):
+    # 01 must move to 03 before 02 can take 01's place
+    _lib(client, audio_samples, roots, "AA/Al/01 - One.mp3", track_no=3, title="Three")
+    _lib(client, audio_samples, roots, "AA/Al/02 - Two.mp3", track_no=1, title="One")
+    client.post("/scan/music")
+    out = lines(client.post("/library/reorganise", json={}))
+    assert out[-1]["done"] == 2 and out[-1]["failed"] == 0, out
+    assert _titles_at(roots, "AA/Al/01 - One.mp3", "AA/Al/03 - Three.mp3") == ["One", "Three"]
