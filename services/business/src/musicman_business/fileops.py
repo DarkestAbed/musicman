@@ -139,8 +139,8 @@ def prune_empty_dirs(start: Path, stop_at: Path) -> None:
         cur = cur.parent
 
 
-def removed_destination(roots: Roots, root: str, rel: str) -> Path:
-    base = roots.path("removed") / root / rel
+def free_name(base: Path) -> Path:
+    """base if nothing is there, else the first free "name (n).ext" in the same folder."""
     if not base.exists():
         return base
     n = 1
@@ -149,3 +149,7 @@ def removed_destination(roots: Roots, root: str, rel: str) -> Path:
         if not cand.exists():
             return cand
         n += 1
+
+
+def removed_destination(roots: Roots, root: str, rel: str) -> Path:
+    return free_name(roots.path("removed") / root / rel)

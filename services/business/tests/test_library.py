@@ -65,7 +65,7 @@ def test_remove_then_restore_roundtrip(client, audio_samples, roots, lines):
     r = client.post(f"/files/{fid}/restore")
     assert r.status_code == 200 and src.is_file() and not removed.exists()
     rec = client.get(f"/files/{fid}").json()
-    assert rec["root"] == "incoming" and rec["status"] == "new" and rec["original_root"] is None
+    assert rec["root"] == "incoming" and rec["status"] == "ready" and rec["original_root"] is None
 
 
 def test_restore_occupied_refused(client, audio_samples, roots, lines):
@@ -74,8 +74,52 @@ def test_restore_occupied_refused(client, audio_samples, roots, lines):
     src.parent.mkdir(parents=True, exist_ok=True)
     src.write_bytes(b"new file in the way")
     r = client.post(f"/files/{fid}/restore")
-    assert r.status_code == 409 and r.json()["error"]["kind"] == "target_exists"
+    err = r.json()["error"]
+    assert r.status_code == 409 and err["kind"] == "restore_conflict"
+    assert err["detail"]["path"] == "incoming/dl/x.mp3" and err["detail"]["rename_to"] == "incoming/dl/x (1).mp3"
     assert (roots.path("removed") / "incoming" / "dl" / "x.mp3").exists()
+    assert src.read_bytes() == b"new file in the way"
+
+
+def _removed_with_occupant(client, audio_samples, roots, lines, scan_occupant):
+    fid, src = _incoming(client, audio_samples, roots)
+    lines(client.post("/files/remove", json={"file_ids": [fid]}))
+    other = audio_samples("x.mp3", dest_dir=src.parent)              # a different file now sits at the path
+    write_tags(other, TagFields(title="Someone else"))
+    occupant = src.read_bytes()
+    if scan_occupant:
+        client.post("/scan/incoming")
+    return fid, src, occupant
+
+
+def test_restore_with_rename_keeps_both_files(client, audio_samples, roots, lines):
+    fid, src, occupant = _removed_with_occupant(client, audio_samples, roots, lines, scan_occupant=True)
+    r = client.post(f"/files/{fid}/restore", json={"on_conflict": "rename"})
+    assert r.status_code == 200, r.text
+    assert r.json()["rel_path"] == "dl/x (1).mp3" and (src.parent / "x (1).mp3").is_file()
+    assert src.read_bytes() == occupant
+
+
+def test_restore_with_replace_sends_the_occupant_to_removed(client, audio_samples, roots, lines):
+    fid, src, occupant = _removed_with_occupant(client, audio_samples, roots, lines, scan_occupant=True)
+    r = client.post(f"/files/{fid}/restore", json={"on_conflict": "replace"})
+    assert r.status_code == 200, r.text
+    assert r.json()["rel_path"] == "dl/x.mp3" and src.read_bytes() != occupant
+    gone = client.get("/files", params={"root": "removed"}).json()["items"]
+    assert [(g["original_rel_path"], g["status"]) for g in gone] == [("dl/x.mp3", "removed")]
+    assert (roots.path("removed") / gone[0]["rel_path"]).read_bytes() == occupant
+
+
+def test_replace_also_keeps_an_occupant_that_was_never_scanned(client, audio_samples, roots, lines):
+    fid, _, occupant = _removed_with_occupant(client, audio_samples, roots, lines, scan_occupant=False)
+    assert client.post(f"/files/{fid}/restore", json={"on_conflict": "replace"}).status_code == 200
+    gone = client.get("/files", params={"root": "removed"}).json()["items"]
+    assert len(gone) == 1 and (roots.path("removed") / gone[0]["rel_path"]).read_bytes() == occupant
+
+
+def test_restore_rejects_an_unknown_conflict_choice(client, audio_samples, roots, lines):
+    fid, _, _ = _removed_with_occupant(client, audio_samples, roots, lines, scan_occupant=True)
+    assert client.post(f"/files/{fid}/restore", json={"on_conflict": "overwrite"}).status_code == 422
 
 
 def test_remove_missing_file_row_error(client, audio_samples, roots, lines):
@@ -102,3 +146,13 @@ def test_library_albums_lists_album_artists_and_albums(client, audio_samples, ro
     write_tags(p, TagFields(**GOOD))
     client.post("/scan/music")
     assert client.get("/library/albums").json() == [{"album_artist": "AA", "album": "Al", "tracks": 1}]
+
+
+def test_replace_also_works_when_the_occupant_is_unreadable(client, audio_samples, roots, lines):
+    fid, src = _incoming(client, audio_samples, roots)
+    lines(client.post("/files/remove", json={"file_ids": [fid]}))
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_bytes(b"\x00junk" * 50)
+    assert client.post(f"/files/{fid}/restore", json={"on_conflict": "replace"}).status_code == 200
+    gone = client.get("/files", params={"root": "removed"}).json()["items"]
+    assert len(gone) == 1 and (roots.path("removed") / gone[0]["rel_path"]).read_bytes() == b"\x00junk" * 50

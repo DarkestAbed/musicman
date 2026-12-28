@@ -1,5 +1,6 @@
 """Move to library, remove (to removed/), restore."""
 import asyncio
+from typing import Literal
 
 from fastapi import APIRouter
 from musicman_common.errors import AppError
@@ -9,8 +10,8 @@ from .. import fileops, reorganise
 from ..activity import record
 from ..deps import Deps, DepsDep
 from ..duplicates import ranked_members
-from ..layout import detect_compilations, library_rel_path
-from ..scanner import require_file, scan_one
+from ..layout import detect_compilations, incoming_status, library_rel_path
+from ..scanner import record_unreadable, require_file, scan_one
 from ..streaming import ItemResult, stream_batch
 from ..tags.model import TagFields
 
@@ -117,21 +118,51 @@ async def remove(body: FileIds, deps: DepsDep):
     return stream_batch(body.file_ids, handle)
 
 
+class RestoreBody(BaseModel):
+    # what to do when something now sits at the original path: keep both, or send that file to removed
+    on_conflict: Literal["rename", "replace"] | None = None
+
+
+async def _clear_the_way(deps: Deps, root: str, rel: str) -> None:
+    """Send whatever sits at root/rel to removed (indexing it first if it was never scanned)."""
+    occupant = await find_record(deps, root, rel)
+    if occupant is None:
+        try:
+            occupant = await deps.data.get_file((await scan_one(deps, root, rel)).file_id)
+        except AppError as exc:  # unreadable audio still has to make way, and stays restorable
+            occupant = await record_unreadable(deps, root, deps.roots.resolve(root, rel), rel, exc.message)
+            if occupant is None:
+                raise
+    await remove_file(deps, occupant)
+
+
 @router.post("/files/{file_id}/restore")
-async def restore(file_id: int, deps: DepsDep):
+async def restore(file_id: int, deps: DepsDep, body: RestoreBody | None = None):
     rec = await deps.data.get_file(file_id)
     if rec["root"] != "removed" or not rec["original_root"]:
         raise AppError("not_removed", "That file isn't in removed", 400)
     src = await require_file(deps, rec)
-    dst = deps.roots.resolve(rec["original_root"], rec["original_rel_path"])
-    label = f"{rec['original_root']}/{rec['original_rel_path']}"
+    root, rel = rec["original_root"], rec["original_rel_path"]
+    dst = deps.roots.resolve(root, rel)
+    choice = body.on_conflict if body else None
+    if dst.exists():
+        if choice is None:
+            free = fileops.free_name(dst).relative_to(deps.roots.path(root)).as_posix()
+            raise AppError("restore_conflict", f"Something else is now at {root}/{rel}", 409,
+                           {"path": f"{root}/{rel}", "rename_to": f"{root}/{free}"})
+        if choice == "rename":
+            dst = fileops.free_name(dst)
+            rel = dst.relative_to(deps.roots.path(root)).as_posix()
+        else:
+            await _clear_the_way(deps, root, rel)
+    label = f"{root}/{rel}"
     try:
         await asyncio.to_thread(fileops.move, src, dst, same_mount=False)
     except AppError as exc:
         await record(deps.data, "restore", "failed", file_id, f"removed/{rec['rel_path']}", label, exc.message)
         raise
-    status = "library" if rec["original_root"] == "music" else "new"
-    out = await deps.data.patch_file(file_id, root=rec["original_root"], rel_path=rec["original_rel_path"],
+    status = "library" if root == "music" else incoming_status(rec.get("tags") or {})
+    out = await deps.data.patch_file(file_id, root=root, rel_path=rel,
                                      status=status, original_root=None, original_rel_path=None)
     await record(deps.data, "restore", "ok", file_id, f"removed/{rec['rel_path']}", label)
     fileops.prune_empty_dirs(src.parent, deps.roots.path("removed"))

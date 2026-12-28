@@ -78,7 +78,7 @@ async def scan_one(deps: Deps, root: str, rel: str) -> ItemResult:
     except AppError as exc:
         exc.detail = {**(exc.detail or {}), "path": rel}
         if root == "incoming" and exc.kind in ("unreadable", "unsupported_format"):
-            await _record_unreadable(deps, path, rel, exc.message)
+            await record_unreadable(deps, root, path, rel, exc.message)
         raise
     FILES_SCANNED.labels(root).inc()
     status = "library" if root == "music" else incoming_status(snap["tags"])
@@ -86,14 +86,14 @@ async def scan_one(deps: Deps, root: str, rel: str) -> ItemResult:
     return ItemResult(rec["id"], rel, "Read")
 
 
-async def _record_unreadable(deps: Deps, path: Path, rel: str, reason: str) -> None:
-    """List an unreadable incoming file with status error and the reason, so the owner sees it on Incoming."""
+async def record_unreadable(deps: Deps, root: str, path: Path, rel: str, reason: str) -> dict | None:
+    """Index an unreadable file with status error and the reason (Incoming shows it; it can still be removed)."""
     try:
         st = path.stat()
     except OSError:
-        return
-    await deps.data.upsert_files([{"root": "incoming", "rel_path": rel, "status": "error", "size": st.st_size,
-                                   "mtime": st.st_mtime, "info": {"error": reason}, "tags": {}}])
+        return None
+    return (await deps.data.upsert_files([{"root": root, "rel_path": rel, "status": "error", "size": st.st_size,
+                                           "mtime": st.st_mtime, "info": {"error": reason}, "tags": {}}]))[0]
 
 
 async def require_file(deps: Deps, rec: dict) -> Path:

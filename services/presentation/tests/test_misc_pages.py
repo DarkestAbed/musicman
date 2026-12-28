@@ -66,6 +66,25 @@ def test_removed_restore_conflict_shows_banner(client, bus):
     assert "Something already exists" in r.text and "r9" in r.text
 
 
+def test_restore_onto_a_taken_path_offers_rename_replace_or_cancel(client, bus):
+    bus.post("/files/5/restore").mock(return_value=httpx.Response(409, json={"error": {
+        "kind": "restore_conflict", "message": "Something else is now at incoming/a.mp3",
+        "detail": {"path": "incoming/a.mp3", "rename_to": "incoming/a (1).mp3"}, "request_id": "r9"}}))
+    r = client.post("/removed/5/restore", headers={"HX-Request": "true"})
+    assert "Something else is now at incoming/a.mp3" in r.text
+    assert 'hx-post="/removed/5/restore?on_conflict=rename"' in r.text and "incoming/a (1).mp3" in r.text
+    assert 'hx-post="/removed/5/restore?on_conflict=replace"' in r.text
+    assert "Cancel" in r.text
+
+
+def test_restore_choice_is_sent_to_business(client, bus):
+    route = bus.post("/files/5/restore").mock(return_value=httpx.Response(200, json={
+        "id": 5, "root": "incoming", "rel_path": "a (1).mp3"}))
+    r = client.post("/removed/5/restore", params={"on_conflict": "rename"})
+    assert json.loads(route.calls[0].request.content) == {"on_conflict": "rename"}
+    assert "Restored to incoming/a (1).mp3" in r.text
+
+
 def test_activity_filters_passed_through(client, bus):
     route = bus.get("/activity").mock(return_value=httpx.Response(200, json={"items": [
         {"id": 1, "ts": "2026-12-24T10:00:00Z", "action": "move_to_library", "file_id": 3, "src": "incoming/a.mp3",
@@ -106,3 +125,8 @@ def test_upload_streams_files_instead_of_reading_them_whole(client, bus, monkeyp
         {"ok": True, "path": "uploads/2026-12-25/s.mp3", "file_id": 1, "error": None}]}))
     r = client.post("/upload", files=[("files", ("s.mp3", io.BytesIO(b"abc" * 1000), "audio/mpeg"))])
     assert r.status_code == 200 and b"abc" * 1000 in route.calls[0].request.content
+
+
+def test_cancelling_a_restore_choice_brings_back_the_restore_button(client):
+    r = client.get("/removed/5/restore-button")
+    assert 'hx-post="/removed/5/restore"' in r.text and "Restore" in r.text
