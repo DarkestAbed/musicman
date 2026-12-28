@@ -17,3 +17,23 @@ def test_bind_addresses_are_required_variables():
     for mapping in COMPOSE["services"]["presentation"]["ports"]:
         host_ip = mapping.split(":${PORT")[0]
         assert re.fullmatch(r"\$\{[A-Z_]+:\?[^}]+\}", host_ip), mapping
+
+
+def test_dockerignore_keeps_secrets_and_local_state_out_of_the_build_context():
+    ignored = (Path(__file__).parent.parent / ".dockerignore").read_text().split()
+    for entry in [".env", ".venv", ".git", ".docs", ".eigenmemory", "graphify-out"]:
+        assert entry in ignored, entry
+
+
+def test_smoke_test_counts_only_healthy_containers():
+    # "grep -c healthy" also matches "unhealthy"; the match must be the whole line
+    smoke = (Path(__file__).parent.parent / "scripts" / "smoke.sh").read_text()
+    assert "grep -c healthy" not in smoke
+    assert "grep -cx healthy" in smoke
+
+
+def test_readme_creates_every_host_folder_before_first_start():
+    # folders Docker creates on its own are owned by root, and the containers run as PUID:PGID
+    readme = (Path(__file__).parent.parent / "README.md").read_text()
+    for var in ["INCOMING_DIR", "MUSIC_DIR", "REMOVED_DIR", "DATA_DIR", "TARGETS_DIR"]:
+        assert var in readme.split("## Run")[1].split("##")[0], var

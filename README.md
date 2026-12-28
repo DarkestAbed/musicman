@@ -15,12 +15,16 @@ Three services in one Compose file:
 ```bash
 cp .env.example .env              # fill in paths, LAN/Tailscale IPs, PUID/PGID, MB_CONTACT
 docker network create monitoring  # once; shared with a future Prometheus/Loki stack
-mkdir -p "$(grep ^DATA_DIR .env | cut -d= -f2)"
+set -a; . ./.env; set +a          # create every host folder yourself: ones Docker creates are owned by root
+mkdir -p "$INCOMING_DIR" "$MUSIC_DIR" "$REMOVED_DIR" "$DATA_DIR" "$TARGETS_DIR"
 docker compose up -d --build
 scripts/smoke.sh                  # optional: checks health, ports and a scan end to end
 ```
 
 Open `http://<LAN_IP>:<PORT>`. Binding to the Tailscale IP needs `tailscaled` running before Docker starts.
+
+On a host where Docker enforces SELinux labels (`docker info` lists `name=selinux`), add `:z` to the
+business and data volume lines in `compose.yaml`, or the containers can't read the folders.
 
 ## Observability
 

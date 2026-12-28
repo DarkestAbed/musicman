@@ -1,0 +1,11 @@
+.env
+.venv
+.git
+.docs
+.eigenmemory
+graphify-out
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.superpowers
+docs

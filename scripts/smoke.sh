@@ -8,7 +8,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 docker compose config -q || fail "compose file invalid"
 docker compose up -d --build
 for i in $(seq 1 60); do
-  healthy=$(docker compose ps --format '{{.Health}}' | grep -c healthy || true)
+  healthy=$(docker compose ps --format '{{.Health}}' | grep -cx healthy || true)
   [ "$healthy" -ge 3 ] && break
   sleep 1
   [ "$i" -eq 60 ] && fail "services not healthy after 60 s: $(docker compose ps)"
