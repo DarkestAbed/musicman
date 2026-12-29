@@ -43,3 +43,9 @@ def test_readme_reads_env_in_a_subshell():
     # exported shell variables beat .env in Compose, so later .env edits would be ignored in that shell
     run = (Path(__file__).parent.parent / "README.md").read_text().split("## Run")[1].split("##")[0]
     assert "( set -a; . ./.env; mkdir -p" in run and "set -a; . ./.env; set +a" not in run
+
+
+def test_presentation_takes_allowed_origins_from_env():
+    # behind a reverse proxy that rewrites Host, the owner lists the address they browse to
+    assert "ALLOWED_ORIGINS" in COMPOSE["services"]["presentation"]["environment"]
+    assert "ALLOWED_ORIGINS=" in (Path(__file__).parent.parent / ".env.example").read_text()

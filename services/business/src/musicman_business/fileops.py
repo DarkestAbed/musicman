@@ -10,6 +10,7 @@ import hashlib
 import logging
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from musicman_common.errors import AppError
@@ -107,13 +108,17 @@ def move(src: Path, dst: Path, *, same_mount: bool) -> Path:
     return dst
 
 
-def copy(src: Path, dst: Path) -> Path:
-    """Copy a file or a whole folder to dst. Never removes the source, never overwrites."""
+def copy(src: Path, dst: Path, clean: Callable[[str], str] | None = None) -> Path:
+    """Copy a file or a whole folder to dst. Never removes the source, never overwrites.
+
+    clean, if given, rewrites each name inside a copied folder (e.g. for drives that can't hold some characters).
+    """
     if src.is_dir():
         _check(src, dst)
         for p in sorted(src.rglob("*")):
             if p.is_file() and not p.name.endswith(TMP_SUFFIX):
-                target = dst / p.relative_to(src)
+                parts = p.relative_to(src).parts
+                target = dst.joinpath(*(map(clean, parts) if clean else parts))
                 _check(p, target)
                 _copy_verified(p, target)
         dst.mkdir(parents=True, exist_ok=True)

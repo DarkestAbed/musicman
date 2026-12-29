@@ -97,19 +97,19 @@ async def _sync_records(deps: Deps, root: str, rel: str, to_root: str, to_rel: s
                 await deps.data.patch_file(f["id"], status="missing")
 
 
-@router.post("/fs/move")
-async def move(body: MoveBody, deps: DepsDep):
-    _check_dest(body.to_root)
-    if body.root == "removed":
-        raise AppError("use_restore", "Use Restore to bring files back from removed", 400)
-    src = deps.roots.resolve(body.root, body.path)
-    if not body.path:
+async def _move_item(deps: Deps, root: str, path: str, to_root: str, to_path: str) -> str:
+    """Move one file or folder; returns its new path inside to_root."""
+    _check_dest(to_root)
+    if root == "removed":
+        raise AppError("use_restore", "Use Restore to bring files back from removed", 400, {"path": path})
+    src = deps.roots.resolve(root, path)
+    if not path:
         raise AppError("invalid_request", "Can't move a whole top-level folder", 400)
-    name = PurePosixPath(body.path).name
-    to_rel = str(PurePosixPath(body.to_path) / name) if body.to_path else name
-    dst = deps.roots.resolve(body.to_root, to_rel)
-    same = deps.roots.same_mount(body.root, body.to_root)
-    label_src, label_dst = f"{body.root}/{body.path}", f"{body.to_root}/{to_rel}"
+    name = PurePosixPath(path).name
+    to_rel = str(PurePosixPath(to_path) / name) if to_path else name
+    dst = deps.roots.resolve(to_root, to_rel)
+    same = deps.roots.same_mount(root, to_root)
+    label_src, label_dst = f"{root}/{path}", f"{to_root}/{to_rel}"
     try:
         if src.is_dir():
             if not same:
@@ -120,12 +120,81 @@ async def move(body: MoveBody, deps: DepsDep):
         else:
             await asyncio.to_thread(fileops.move, src, dst, same_mount=same)
     except AppError as exc:
+        exc.detail = {**(exc.detail or {}), "path": path}
         await record(deps.data, "fs_move", "failed", None, label_src, label_dst, exc.message)
         raise
-    await _sync_records(deps, body.root, body.path, body.to_root, to_rel)
+    await _sync_records(deps, root, path, to_root, to_rel)
     await record(deps.data, "fs_move", "ok", None, label_src, label_dst)
-    fileops.prune_empty_dirs(src.parent, deps.roots.path(body.root))
+    fileops.prune_empty_dirs(src.parent, deps.roots.path(root))
+    return to_rel
+
+
+@router.post("/fs/move")
+async def move(body: MoveBody, deps: DepsDep):
+    to_rel = await _move_item(deps, body.root, body.path, body.to_root, body.to_path)
     return {"ok": True, "to_root": body.to_root, "to_path": to_rel}
+
+
+class MoveBatchBody(BaseModel):
+    items: list[Item]
+    to_root: str
+    to_path: str = ""
+
+
+def _units(deps: Deps, body: MoveBatchBody, folders: list[tuple[str, Path]]) -> list[tuple]:
+    """One unit per row: a whole item, or each file of a folder moving to another disk (so progress shows)."""
+    units: list[tuple] = []
+    for it in body.items:
+        try:
+            src = deps.roots.resolve(it.root, it.path)
+            spread = (it.path and it.root != "removed" and body.to_root != "removed" and src.is_dir()
+                      and not deps.roots.same_mount(it.root, body.to_root))
+        except AppError:
+            spread = False
+        if not spread:
+            units.append(("whole", it))
+            continue
+        name = PurePosixPath(it.path).name
+        base = PurePosixPath(body.to_path) / name if body.to_path else PurePosixPath(name)
+        top = deps.roots.path(it.root)
+        for f in sorted(src.rglob("*")):
+            if f.is_file() and not f.name.endswith(TMP_SUFFIX):
+                units.append(("file", it.root, f.relative_to(top).as_posix(), (base / f.relative_to(src)).as_posix()))
+        folders.append((it.root, src))
+    return units
+
+
+@router.post("/fs/move/batch")
+async def move_batch(body: MoveBatchBody, deps: DepsDep):
+    """Move files and folders, one row each; a folder going to another disk gets one row per file."""
+    _check_dest(body.to_root)
+    folders: list[tuple[str, Path]] = []
+    units = await asyncio.to_thread(_units, deps, body, folders)
+
+    async def handle(u: tuple) -> ItemResult:
+        if u[0] == "whole":
+            it = u[1]
+            to_rel = await _move_item(deps, it.root, it.path, body.to_root, body.to_path)
+            return ItemResult(None, it.path, f"Moved to {body.to_root}/{to_rel}")
+        _, root, rel, to_rel = u
+        src, dst = deps.roots.resolve(root, rel), deps.roots.resolve(body.to_root, to_rel)
+        label_src, label_dst = f"{root}/{rel}", f"{body.to_root}/{to_rel}"
+        try:
+            await asyncio.to_thread(fileops.move, src, dst, same_mount=False)
+        except AppError as exc:
+            exc.detail = {**(exc.detail or {}), "path": rel}
+            await record(deps.data, "fs_move", "failed", None, label_src, label_dst, exc.message)
+            raise
+        await _sync_records(deps, root, rel, body.to_root, to_rel)
+        await record(deps.data, "fs_move", "ok", None, label_src, label_dst)
+        return ItemResult(None, rel, f"Moved to {label_dst}")
+
+    async def tidy(done: int, failed: int) -> None:
+        for root, folder in folders:   # files that failed keep their folders; empty ones go
+            for d in sorted((d for d in folder.rglob("*") if d.is_dir()), reverse=True):
+                fileops.prune_empty_dirs(d, deps.roots.path(root))
+            fileops.prune_empty_dirs(folder, deps.roots.path(root))
+    return stream_batch(units, handle, ident=lambda _: None, on_summary=tidy)
 
 
 def _remove_copied_tree(src: Path, dst: Path) -> None:
@@ -145,14 +214,19 @@ async def copy(body: CopyBody, deps: DepsDep):
     _check_dest(body.to_root)
     dest_dir = deps.roots.resolve(body.to_root, body.to_path)
 
+    # removable media and copy targets are often FAT/exFAT, which can't hold : ? " * < > | in names
+    clean = sanitize if body.to_root == "media" or body.to_root.startswith("target:") else None
+
     async def handle(item: Item) -> ItemResult:
         src = deps.roots.resolve(item.root, item.path)
         name = PurePosixPath(item.path).name or item.root
+        if clean:
+            name = clean(name)
         dst = dest_dir / name
         deps.roots.resolve(body.to_root, (PurePosixPath(body.to_path) / name).as_posix())  # stays inside
         label_src, label_dst = f"{item.root}/{item.path}", f"{body.to_root}/{body.to_path}/{name}".replace("//", "/")
         try:
-            await asyncio.to_thread(fileops.copy, src, dst)
+            await asyncio.to_thread(fileops.copy, src, dst, clean)
         except AppError as exc:
             exc.detail = {**(exc.detail or {}), "path": item.path}
             await record(deps.data, "copy", "failed", None, label_src, label_dst, exc.message)

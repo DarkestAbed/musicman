@@ -9,22 +9,17 @@ from fasthtml.common import (
     Form,
     Input,
     Label,
-    Li,
     Option,
     P,
     Select,
     Small,
-    Span,
-    Strong,
     Table,
     Tbody,
     Td,
     Th,
     Thead,
     Tr,
-    Ul,
 )
-from musicman_common.errors import AppError
 
 from ..components.layout import Page, Spinner
 
@@ -61,8 +56,8 @@ def register(rt, client):
             Input(name="to_path", placeholder="folder inside it (optional)"),
             Button("Copy here", hx_post="/batch/start", hx_vals='{"action": "copy"}', hx_include="#fsel",
                    hx_target="#batch", type="button"),
-            Button("Move here", hx_post="/files/move", hx_include="#fsel", hx_target="#batch", type="button",
-                   hx_confirm="Move the selected items?"),
+            Button("Move here", hx_post="/batch/start", hx_vals='{"action": "fs-move"}', hx_include="#fsel",
+                   hx_target="#batch", type="button", hx_confirm="Move the selected items?"),
             Spinner())
         return Page("Files", H1("Files"),
                     Div(cls="actions")(*[A(r["label"], href=_href(r["name"], ""),
@@ -73,21 +68,3 @@ def register(rt, client):
                             "tag workflow.", cls="muted")),
                     Div(id="batch"), active="/files")
 
-    @rt("/files/move", methods=["post"])
-    async def move(req):
-        form = await req.form()
-        results, moved = [], 0
-        for item in form.getlist("items"):
-            if "|" not in item:
-                continue
-            root, path = item.split("|", 1)
-            try:
-                await client.post("/fs/move", {"root": root, "path": path, "to_root": form.get("to_root"),
-                                               "to_path": form.get("to_path", "")})
-                moved += 1
-                results.append(Li(Span("✓ ", cls="row-ok"), path))
-            except AppError as exc:
-                if exc.kind == "service_unavailable":
-                    raise
-                results.append(Li(Span("✗ ", cls="row-failed"), path, f": {exc.message}"))
-        return Div(Strong(f"{moved} moved"), Ul(*results))

@@ -19,6 +19,7 @@ from .metrics import BATCH_ITEMS, BATCH_SECONDS
 
 log = logging.getLogger("musicman.batch")
 _inflight: set[asyncio.Task] = set()
+_file_locks: dict[int, tuple[asyncio.Lock, int]] = {}   # file id -> (lock, batches using or waiting for it)
 
 
 @dataclass
@@ -28,6 +29,23 @@ class ItemResult:
     message: str
     ok: bool = True
     error: dict | None = None
+
+
+async def _one_at_a_time(file_id: int | None, work: Awaitable[ItemResult]) -> ItemResult:
+    """Two batches never work on the same file at once: the second waits, then sees where the file is now."""
+    if file_id is None:
+        return await work
+    lock, users = _file_locks.get(file_id, (asyncio.Lock(), 0))
+    _file_locks[file_id] = (lock, users + 1)
+    try:
+        async with lock:
+            return await work
+    finally:
+        lock, users = _file_locks[file_id]
+        if users == 1:
+            del _file_locks[file_id]
+        else:
+            _file_locks[file_id] = (lock, users - 1)
 
 
 def _line(obj: dict) -> str:
@@ -59,10 +77,10 @@ async def batch_lines(items: Iterable[Any], handle: Callable[[Any], Awaitable[It
 async def _lines(items, handle, ident, failures: list) -> AsyncIterator[str | None]:
     """Item lines; a None after an item's line marks it as done."""
     for item in items:
-        task = asyncio.ensure_future(handle(item))
+        file_id = ident(item) if ident else (item if isinstance(item, int) else None)
+        task = asyncio.ensure_future(_one_at_a_time(file_id, handle(item)))
         _inflight.add(task)
         task.add_done_callback(_inflight.discard)
-        file_id = ident(item) if ident else (item if isinstance(item, int) else None)
         try:
             res = await asyncio.shield(task)
         except asyncio.CancelledError:

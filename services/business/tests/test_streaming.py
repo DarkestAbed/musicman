@@ -67,3 +67,17 @@ async def test_activity_record_never_raises():
         async def log_activity(self, entry):
             raise AppError("service_unavailable", "down", 503)
     await record(Broken(), "move", "ok", file_id=1)  # must not raise
+
+
+async def test_two_batches_never_work_on_the_same_file_at_once():
+    active, overlap = set(), []
+
+    async def handle(i):
+        if i in active:
+            overlap.append(i)
+        active.add(i)
+        await asyncio.sleep(0.02)
+        active.discard(i)
+        return ItemResult(file_id=i, path="", message="ok")
+    await asyncio.gather(_collect(batch_lines([1, 2], handle)), _collect(batch_lines([1, 2], handle)))
+    assert overlap == []

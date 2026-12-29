@@ -99,13 +99,23 @@ def test_sse_streams_open_gauge(client, bus, nd):
 
 
 def test_cross_site_posts_are_refused(client, bus):
-    route = bus.post("/fs/move").mock(return_value=httpx.Response(200, json={"ok": True}))
-    r = client.post("/files/move", data={"items": ["incoming|a.mp3"], "to_root": "music", "to_path": "x"},
-                    headers={"Origin": "http://evil.example"})
-    assert r.status_code == 403 and not route.called
-    ok = client.post("/files/move", data={"items": ["incoming|a.mp3"], "to_root": "music", "to_path": "x"},
-                     headers={"Origin": "http://testserver"})
-    assert ok.status_code == 200 and route.called
+    form = {"action": "scan", "root": "incoming"}
+    r = client.post("/batch/start", data=form, headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    ok = client.post("/batch/start", data=form, headers={"Origin": "http://testserver"})
+    assert ok.status_code == 200 and "sse-connect" in ok.text
+
+
+def test_allowed_origins_let_a_reverse_proxy_through(bus, monkeypatch):
+    # a proxy that rewrites Host: the owner lists the address people type in the browser
+    from fastapi.testclient import TestClient
+    from musicman_presentation.main import build_app
+    monkeypatch.setenv("ALLOWED_ORIGINS", "music.home.lan, https://other.lan:8443")
+    form = {"action": "scan", "root": "incoming"}
+    with TestClient(build_app("http://business"), raise_server_exceptions=False) as c:
+        assert c.post("/batch/start", data=form, headers={"Origin": "https://music.home.lan"}).status_code == 200
+        assert c.post("/batch/start", data=form, headers={"Origin": "https://other.lan:8443"}).status_code == 200
+        assert c.post("/batch/start", data=form, headers={"Origin": "http://evil.example"}).status_code == 403
 
 
 def test_pages_load_no_scripts_from_the_internet(client, bus):

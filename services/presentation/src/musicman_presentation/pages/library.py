@@ -15,7 +15,7 @@ def _search(q: str = "", scope: dict | None = None):
 
 
 def _rescan():
-    return Button("Rescan library", hx_post="/batch/start", hx_vals='{"action": "scan", "root": "music"}',
+    return Button("Rescan library", hx_post="/batch/start", hx_vals='{"action": "scan", "root": "music", "manual": "1"}',
                   hx_target="#batch", type="button")
 
 
@@ -76,7 +76,7 @@ def register(rt, client):
                                    hx_include="#sel", hx_target="#batch", type="button",
                                    hx_confirm="Move the selected files to removed?"),
                             Button("Rescan library", hx_post="/batch/start",
-                                   hx_vals='{"action": "scan", "root": "music"}', hx_target="#batch", type="button"),
+                                   hx_vals='{"action": "scan", "root": "music", "manual": "1"}', hx_target="#batch", type="button"),
                             A("Reorganise…", href=reorg), CopyButton(formaction="/copy", formmethod="get"),
                             Spinner()),
                         Label(Input(type="checkbox", name="all_matches", value="1"),

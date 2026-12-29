@@ -34,7 +34,7 @@ def register(rt, client):
         data = await client.get("/files", root="incoming", status=status or ACTIVE, offset=(page - 1) * PAGE_SIZE,
                                 limit=PAGE_SIZE)
         actions = Div(cls="actions")(
-            Button("Rescan", hx_post="/batch/start", hx_vals='{"action": "scan", "root": "incoming"}',
+            Button("Rescan", hx_post="/batch/start", hx_vals='{"action": "scan", "root": "incoming", "manual": "1"}',
                    hx_target="#batch", type="button"),
             Button("Look up tags online", hx_post="/batch/start", hx_vals='{"action": "enrich"}',
                    hx_include="#sel", hx_target="#batch", type="button"),

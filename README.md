@@ -21,6 +21,12 @@ docker compose up -d --build
 scripts/smoke.sh                  # optional: checks health, ports and a scan end to end
 ```
 
+Before the first real tag edits, back up a sample of the library and everything in incoming:
+`scripts/backup-sample.sh /path/outside/the/music/folders` (20 random albums; pass a number to change it).
+
+Behind a reverse proxy that rewrites the Host header, set `ALLOWED_ORIGINS` in `.env` to the address you browse
+to, or the GUI refuses changes as cross-site.
+
 Open `http://<LAN_IP>:<PORT>`. Binding to the Tailscale IP needs `tailscaled` running before Docker starts.
 
 On a host where Docker enforces SELinux labels (`docker info` lists `name=selinux`), add `:z` to the

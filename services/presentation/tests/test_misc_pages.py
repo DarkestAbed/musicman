@@ -31,21 +31,27 @@ def test_copy_posts_destination(client, bus, nd, sse):
         "items": [{"root": "music", "path": "AA"}], "to_root": "media", "to_path": "usb1"}
 
 
-def test_move_posts_each_item(client, bus):
-    route = bus.post("/fs/move").mock(return_value=httpx.Response(200, json={"ok": True, "to_root": "music",
-                                                                             "to_path": "x/a.mp3"}))
-    r = client.post("/files/move", data={"items": ["incoming|a.mp3", "incoming|b.mp3"], "to_root": "music",
-                                         "to_path": "x"})
-    assert route.call_count == 2 and "2 moved" in r.text
-    assert json.loads(route.calls[0].request.content) == {"root": "incoming", "path": "a.mp3", "to_root": "music",
-                                                          "to_path": "x"}
+def test_move_runs_as_a_batch_with_progress(client, bus):
+    from musicman_presentation.pages.batch import _body
+    from starlette.datastructures import FormData
+    bus.get("/fs/roots").mock(return_value=httpx.Response(200, json=[{"name": "incoming", "label": "Incoming"},
+                                                                     {"name": "music", "label": "Library"}]))
+    bus.get("/fs/list").mock(return_value=httpx.Response(200, json={"dirs": ["Al"], "files": []}))
+    page = client.get("/files", params={"root": "incoming"}).text
+    assert '"action": "fs-move"' in page
+    form = FormData([("items", "incoming|Al"), ("items", "incoming|b.mp3"), ("to_root", "music"), ("to_path", "x")])
+    assert _body("fs-move", form) == ("/fs/move/batch", {"items": [{"root": "incoming", "path": "Al"},
+                                                                   {"root": "incoming", "path": "b.mp3"}],
+                                                         "to_root": "music", "to_path": "x"}, None)
 
 
-def test_move_error_reported_per_item(client, bus):
-    bus.post("/fs/move").mock(return_value=httpx.Response(409, json={"error": {
-        "kind": "target_exists", "message": "Something already exists at a.mp3", "detail": None, "request_id": "r"}}))
-    r = client.post("/files/move", data={"items": ["incoming|a.mp3"], "to_root": "music", "to_path": ""})
-    assert "Something already exists" in r.text and "0 moved" in r.text
+def test_rescan_buttons_ask_for_history_and_the_automatic_scan_does_not(client, bus):
+    from musicman_presentation.pages.batch import _body
+    from starlette.datastructures import FormData
+    assert _body("scan", FormData([("root", "music"), ("manual", "1")]))[0] == "/scan/music?manual=true"
+    assert _body("scan", FormData([("root", "incoming")]))[0] == "/scan/incoming"
+    bus.get("/library/albums").mock(return_value=httpx.Response(200, json=[]))
+    assert '"manual": "1"' in client.get("/library").text
 
 
 def test_removed_lists_with_restore(client, bus, rec):

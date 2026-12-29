@@ -99,6 +99,14 @@ async def record_unreadable(deps: Deps, root: str, path: Path, rel: str, reason:
 async def require_file(deps: Deps, rec: dict) -> Path:
     path = deps.roots.resolve(rec["root"], rec["rel_path"])
     if not path.is_file():
+        try:
+            now = await deps.data.get_file(rec["id"])
+        except AppError:
+            now = rec
+        if (now["root"], now["rel_path"]) != (rec["root"], rec["rel_path"]):
+            raise AppError("moved_meanwhile", f"Another task moved this file to {now['root']}/{now['rel_path']} "
+                           "while this one was running; nothing was lost. Run this again on it if needed.", 409,
+                           {"path": rec["rel_path"], "file_id": rec["id"]})
         await deps.data.patch_file(rec["id"], status="missing")
         raise AppError("file_missing", "File no longer exists on disk", 404,
                        {"path": rec["rel_path"], "file_id": rec["id"]})

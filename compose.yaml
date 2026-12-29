@@ -49,6 +49,7 @@ services:
     environment:
       BUSINESS_URL: http://business:8000
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     ports:   # LAN and Tailnet only, never 0.0.0.0
       - "${LAN_IP:?set LAN_IP in .env}:${PORT}:8000"
       - "${TAILSCALE_IP:?set TAILSCALE_IP in .env}:${PORT}:8000"

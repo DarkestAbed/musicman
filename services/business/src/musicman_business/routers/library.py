@@ -13,6 +13,7 @@ from ..duplicates import ranked_members
 from ..layout import detect_compilations, incoming_status, library_rel_path
 from ..scanner import record_unreadable, require_file, scan_one
 from ..streaming import ItemResult, stream_batch
+from ..tags.io import AUDIO_EXTS
 from ..tags.model import TagFields
 
 router = APIRouter()
@@ -58,6 +59,12 @@ async def move_to_library(deps: Deps, rec: dict, compilation: bool) -> ItemResul
         await flag_clash(deps, rec, "music", rel)
         raise AppError("duplicate", "A file already exists at that library path; see Duplicates", 409,
                        {"path": rec["rel_path"], "library_path": rel})
+    twin = next((dst.with_suffix(ext) for ext in sorted(AUDIO_EXTS) if dst.with_suffix(ext).is_file()), None)
+    if twin is not None:   # the same track in another format: one of them should win, not both stay
+        twin_rel = twin.relative_to(deps.roots.path("music")).as_posix()
+        await flag_clash(deps, rec, "music", twin_rel)
+        raise AppError("duplicate", f"The library already has this track as {twin.name}; see Duplicates", 409,
+                       {"path": rec["rel_path"], "library_path": twin_rel})
     try:
         await asyncio.to_thread(fileops.move, src, dst, same_mount=False)
     except AppError as exc:

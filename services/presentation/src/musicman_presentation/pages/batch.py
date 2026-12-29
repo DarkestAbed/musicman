@@ -11,7 +11,9 @@ LARGE_ENRICH = 50
 def _body(action: str, form) -> tuple[str, dict, int | None] | None:
     ids = [int(i) for i in form.getlist("ids") if str(i).isdigit()]
     if action == "scan":
-        return f"/scan/{form.get('root', 'incoming')}", {}, None
+        # a rescan the owner asked for is history even when it finds nothing; the scan on opening Incoming isn't
+        manual = "?manual=true" if form.get("manual") else ""
+        return f"/scan/{form.get('root', 'incoming')}{manual}", {}, None
     if action == "detect":
         return "/duplicates/detect", {}, None
     if action == "reorganise":
@@ -23,6 +25,11 @@ def _body(action: str, form) -> tuple[str, dict, int | None] | None:
         return None if is_empty(sel) else ("/library/copy", {"selection": sel, "dest_root": form.get("dest_root"),
                                                              "dest_path": form.get("dest_path", "")},
                                            int(form.get("count") or 0) or None)
+    if action == "fs-move":
+        items = [dict(zip(("root", "path"), s.split("|", 1), strict=True)) for s in form.getlist("items")
+                 if "|" in s]
+        return ("/fs/move/batch", {"items": items, "to_root": form.get("to_root"),
+                                   "to_path": form.get("to_path", "")}, None) if items else None
     if action == "copy":
         items = [dict(zip(("root", "path"), s.split("|", 1), strict=True)) for s in form.getlist("items")
                  if "|" in s]

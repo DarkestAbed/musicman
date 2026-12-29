@@ -26,15 +26,27 @@ log = logging.getLogger("musicman.errors")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
+def _allowed_hosts() -> set[str]:
+    """ALLOWED_ORIGINS: extra addresses the GUI is reached at (e.g. behind a proxy that rewrites Host)."""
+    from urllib.parse import urlsplit
+    out = set()
+    for entry in os.environ.get("ALLOWED_ORIGINS", "").split(","):
+        entry = entry.strip()
+        if entry:
+            out.add(urlsplit(entry).netloc if "://" in entry else entry)
+    return out
+
+
 def _same_origin_only(app):
     """No logins, so refuse changes requested by other sites' pages (browsers always send Origin then)."""
     from urllib.parse import urlsplit
+    allowed = _allowed_hosts()
 
     async def wrapped(scope, receive, send):
         if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
             headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
             origin = headers.get("origin")
-            if origin and urlsplit(origin).netloc != headers.get("host"):
+            if origin and urlsplit(origin).netloc not in {headers.get("host"), *allowed}:
                 log.warning("refused cross-site request", extra={"origin": origin, "path": scope.get("path")})
                 resp = HTMLResponse("Refused: this request came from another site.", status_code=403)
                 return await resp(scope, receive, send)
