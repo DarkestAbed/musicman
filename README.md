@@ -32,6 +32,8 @@ Open `http://<LAN_IP>:<PORT>`. Binding to the Tailscale IP needs `tailscaled` ru
 On a host where Docker enforces SELinux labels (`docker info` lists `name=selinux`), add `:z` to the
 business and data volume lines in `compose.yaml`, or the containers can't read the folders.
 
+Backups, upgrades, recovering files and troubleshooting: see the [runbook](RUNBOOK.md).
+
 ## Copy music to a drive
 
 Plug the drive (a USB stick, an MP3/MP4 player) into the server. On the Library page tick album artists,
@@ -53,8 +55,10 @@ won't fit is refused before it starts. Folders under Removable media must be on 
 
 ## Develop
 
+Needs Python 3.12, the version the images use:
+
 ```bash
-uv sync --all-packages
+uv sync --all-packages --python 3.12
 uv run pytest -q
 scripts/local-smoke.sh   # runs all three services locally against temp folders (needs ffmpeg)
 ```
