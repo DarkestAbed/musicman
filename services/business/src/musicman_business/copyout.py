@@ -15,7 +15,7 @@ from .deps import Deps
 from .paths import Roots
 
 MTIME_SLACK = 2.0   # FAT stores modification times to 2 s
-Outcome = Literal["copy", "skip", "older", "conflict"]
+Outcome = Literal["copy", "skip", "older", "conflict", "missing"]
 
 
 class AlbumRef(BaseModel):
@@ -99,7 +99,9 @@ async def expand(deps: Deps, sel: Selection) -> list[dict]:
             continue
         try:
             rec = await deps.data.get_file(fid)
-        except AppError:
+        except AppError as exc:
+            if exc.kind != "not_found":
+                raise
             continue
         if _is_library(rec):
             found[fid] = rec
@@ -125,15 +127,17 @@ def plan(roots: Roots, records: list[dict], dest_root: str, dest_path: str) -> l
     for rec in records:
         rel = rec["rel_path"]
         src = roots.resolve("music", rel)
-        if not src.is_file():
-            continue
         dst = roots.resolve(dest_root, (PurePosixPath(dest_path) / rel).as_posix() if dest_path else rel)
+        if not src.is_file():
+            out.append(PlannedTrack(rec, src, dst, rel, "missing", 0))
+            continue
         out.append(PlannedTrack(rec, src, dst, rel, outcome_for(src, dst), src.stat().st_size))
     return out
 
 
 def summary(planned: list[PlannedTrack], free: int) -> dict:
-    count = {o: sum(1 for t in planned if t.outcome == o) for o in ("copy", "skip", "older", "conflict")}
+    count = {o: sum(1 for t in planned if t.outcome == o) for o in ("copy", "skip", "older", "conflict", "missing")}
     return {"tracks": len(planned), "bytes_total": sum(t.size for t in planned),
             "bytes_to_copy": sum(t.size for t in planned if t.outcome == "copy"),
-            "skipped": count["skip"], "older": count["older"], "conflicts": count["conflict"], "free": free}
+            "skipped": count["skip"], "older": count["older"], "conflicts": count["conflict"],
+            "missing": count["missing"], "free": free}

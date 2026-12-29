@@ -248,3 +248,110 @@ def test_activity_has_one_entry_per_copied_track_and_a_summary(client, audio_sam
     assert sorted(a["dst"] for a in per_track) == ["media/K/MUSIC/AA/Al/01 - Song.mp3",
                                                    "media/K/MUSIC/AA/Al/02 - Two.mp3"]
     assert any("2 copied, 0 skipped, 0 older, 0 failed" in (a["dst"] or "") for a in acts if not a["src"])
+
+
+# ---- final review fixes ----
+
+def test_missing_sidecar_is_added_next_to_a_track_already_there(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    rel = "AA/Al/01 - Song.mp3"
+    _copy(client, lines, [ids[rel]])
+    (roots.path("music") / "AA/Al/01 - Song.lrc").write_text("la la")    # lyrics added later
+    row = _items(_copy(client, lines, [ids[rel]]))[0]
+    assert row["ok"] and row["message"].startswith("Already there")
+    assert (dest / "AA/Al/01 - Song.lrc").read_text() == "la la"
+
+
+def test_sidecar_failure_is_reported_apart_from_the_track(client, audio_samples, roots, dest, lines, monkeypatch):
+    from musicman_business import fileops
+    ids = _two_tracks(client, audio_samples, roots)
+    rel = "AA/Al/01 - Song.mp3"
+    (roots.path("music") / "AA/Al/01 - Song.lrc").write_text("la la")
+    real = fileops._copy_verified
+
+    def no_lyrics(src, dst):
+        if src.suffix == ".lrc":
+            raise fileops.AppError("move_failed", "Couldn't copy 01 - Song.lrc: No space left on device", 500)
+        real(src, dst)
+    monkeypatch.setattr(fileops, "_copy_verified", no_lyrics)
+    row = _items(_copy(client, lines, [ids[rel]]))[0]
+    assert not row["ok"] and row["path"] == rel
+    assert "copied" in row["message"].lower() and "01 - Song.lrc" in row["message"]
+    assert (dest / rel).exists()
+    acts = client.get("/activity", params={"action": "copy"}).json()["items"]
+    assert any(a["outcome"] == "ok" and a["dst"] == f"media/K/MUSIC/{rel}" for a in acts)
+
+
+def test_data_service_errors_during_selection_are_not_swallowed(client, audio_samples, roots, dest, monkeypatch):
+    from musicman_business.dataclient import DataClient
+    from musicman_common.errors import AppError
+    ids = _two_tracks(client, audio_samples, roots)
+
+    async def down(self, fid):
+        raise AppError("service_unavailable", "The data service isn't answering", 503)
+    monkeypatch.setattr(DataClient, "get_file", down)
+    r = client.post("/library/copy/preview", json={"selection": {"file_ids": list(ids.values())}, **DEST})
+    assert r.status_code == 503
+
+
+def test_library_file_missing_on_disk_is_counted_and_fails_its_row(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    (roots.path("music") / "AA/Al/02 - Two.mp3").unlink()
+    p = _preview(client, file_ids=list(ids.values()))
+    assert p["tracks"] == 2 and p["missing"] == 1
+    out = _copy(client, lines, list(ids.values()))
+    row = next(r for r in _items(out) if r["path"] == "AA/Al/02 - Two.mp3")
+    assert not row["ok"] and row["error"]["kind"] == "file_missing"
+    assert out[-1]["failed"] == 1
+
+
+def test_drive_io_error_mid_batch_is_destination_gone_with_a_path(client, audio_samples, roots, dest, lines,
+                                                                   monkeypatch):
+    import errno
+
+    from musicman_business import copyout
+    ids = _two_tracks(client, audio_samples, roots)
+    calls = {"n": 0}
+
+    def failing(folder, media_root):
+        calls["n"] += 1
+        if calls["n"] > 2:
+            raise OSError(errno.EIO, "Input/output error")
+        return True
+    monkeypatch.setattr(copyout, "on_a_drive", failing)
+    row = _items(_copy(client, lines, list(ids.values())))[1]
+    assert row["error"]["kind"] == "destination_gone" and row["path"] == "AA/Al/02 - Two.mp3"
+
+
+def test_io_error_while_cleaning_up_keeps_the_copy_error(client, audio_samples, roots, dest, lines, monkeypatch):
+    import errno
+    import pathlib
+
+    from musicman_business import fileops
+    ids = _two_tracks(client, audio_samples, roots)
+    rel = "AA/Al/01 - Song.mp3"
+
+    def eio(*a, **k):
+        raise OSError(errno.EIO, "Input/output error")
+    real_exists = pathlib.Path.exists
+
+    def exists(self, *a, **k):
+        if self.name.startswith(".") and "MUSIC" in self.parts:   # the hidden temp file on the drive
+            raise OSError(errno.EIO, "Input/output error")
+        return real_exists(self, *a, **k)
+    monkeypatch.setattr(fileops.shutil, "copyfileobj", eio)
+    monkeypatch.setattr(pathlib.Path, "exists", exists)
+    row = _items(_copy(client, lines, [ids[rel]]))[0]
+    assert row["error"]["kind"] == "move_failed" and row["path"] == rel
+    acts = client.get("/activity", params={"action": "copy"}).json()["items"]
+    assert any(a["outcome"] == "failed" and a["src"] == f"music/{rel}" for a in acts)
+
+
+def test_summary_line_separates_copied_skipped_and_lists_older(client, audio_samples, roots, dest, lines):
+    ids = _two_tracks(client, audio_samples, roots)
+    a, b = "AA/Al/01 - Song.mp3", "AA/Al/02 - Two.mp3"
+    _copy(client, lines, [ids[a], ids[b]])
+    t = (roots.path("music") / b).stat().st_mtime + 60
+    os.utime(roots.path("music") / b, (t, t))
+    s = _copy(client, lines, [ids[a], ids[b]])[-1]
+    assert s["copied"] == 0 and s["skipped"] == 1 and s["older"] == [b]

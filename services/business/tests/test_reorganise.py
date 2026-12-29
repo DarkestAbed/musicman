@@ -77,3 +77,46 @@ def test_a_chain_of_moves_runs_in_an_order_that_works(client, audio_samples, roo
     out = lines(client.post("/library/reorganise", json={}))
     assert out[-1]["done"] == 2 and out[-1]["failed"] == 0, out
     assert _titles_at(roots, "AA/Al/01 - One.mp3", "AA/Al/03 - Three.mp3") == ["One", "Three"]
+
+
+# ---- planning cost (final review): each target is checked on disk once; ordering is not quadratic ----
+
+def _fake(n):
+    by_id = {i: {"id": i, "rel_path": f"old/{i:05d}.mp3"} for i in range(n)}
+    return by_id, {i: f"new/{i:05d}.mp3" for i in range(n)}
+
+
+def test_settle_checks_each_target_once_even_with_collisions():
+    from musicman_business import reorganise
+    by_id, wanted = _fake(2000)
+    for i in range(0, 2000, 7):
+        wanted[i] = "new/taken.mp3" if i % 2 else wanted[i]     # many movers claim one target
+    seen = []
+
+    def exists(rel):
+        seen.append(rel)
+        return rel.startswith("new/0")                           # some targets already hold other files
+    wanted, collisions = reorganise.settle(by_id, wanted, exists)
+    assert len(seen) <= len(set(seen)) and collisions
+
+
+def test_settle_matches_the_rules_on_a_cascade():
+    from musicman_business import reorganise
+    by_id = {1: {"id": 1, "rel_path": "a"}, 2: {"id": 2, "rel_path": "b"}, 3: {"id": 3, "rel_path": "c"}}
+    # 1 wants b (b is leaving, fine); 2 wants x, which another file holds → 2 stays, so 1 now clashes too
+    wanted, collisions = reorganise.settle(by_id, {1: "b", 2: "x", 3: "d"}, lambda rel: rel in {"a", "b", "c", "x"})
+    assert wanted == {3: "d"}
+    assert {(c["file_id"], c["with_file_id"]) for c in collisions} == {(2, None), (1, 2)}
+
+
+def test_ordering_a_long_chain_is_fast():
+    import time
+
+    from musicman_business import reorganise
+    n = 20000
+    by_id = {i: {"id": i, "rel_path": f"p{i:05d}"} for i in range(n)}
+    wanted = {i: f"p{i + 1:05d}" for i in range(n)}             # each move needs the next one done first
+    start = time.perf_counter()
+    order = reorganise._ordered(by_id, wanted)
+    assert time.perf_counter() - start < 2
+    assert [m["file_id"] for m in order] == list(range(n - 1, -1, -1))

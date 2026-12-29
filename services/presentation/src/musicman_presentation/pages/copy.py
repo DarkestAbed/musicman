@@ -77,6 +77,8 @@ def _summary(p: dict) -> P:
         parts.append(f"{p['older']} older version{'s' if p['older'] != 1 else ''} on the drive (not replaced)")
     if p["conflicts"]:
         parts.append(f"{p['conflicts']} blocked by other files (not overwritten)")
+    if p.get("missing"):
+        parts.append(f"{p['missing']} missing from the library folder (rescan the library)")
     return P(" · ".join(parts), " · ", Strong(f"{_gb(p['free'])} free"))
 
 

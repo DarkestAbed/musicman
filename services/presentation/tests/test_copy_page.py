@@ -73,3 +73,20 @@ def test_selection_from_form_handles_all_kinds():
         "file_ids": [4], "album_artists": ["AC/DC"], "albums": [{"album_artist": "AA", "album": "Al"}],
         "query": {"q": "beat", "album_artist": "AA", "album": None}}
     assert selection_from_form(QueryParams([("ids", "4")]))["query"] is None
+
+
+def test_copy_summary_separates_counts_and_lists_older_versions():
+    from fasthtml.common import to_xml
+    from musicman_presentation.components.progress import summary_view
+    html = to_xml(summary_view({"done": 3, "failed": 0, "failures": [], "copied": 1, "skipped": 1,
+                                "older": ["AA/Al/02 - Two.mp3"]}))
+    assert "1 copied" in html and "1 already there" in html and "1 older version" in html
+    assert "AA/Al/02 - Two.mp3" in html
+
+
+def test_preview_mentions_missing_library_files():
+    from fasthtml.common import to_xml
+    from musicman_presentation.pages.copy import _summary
+    html = to_xml(_summary({"tracks": 2, "bytes_total": 10, "bytes_to_copy": 5, "skipped": 0, "older": 0,
+                            "conflicts": 0, "missing": 1, "free": 100}))
+    assert "1 missing from the library folder" in html

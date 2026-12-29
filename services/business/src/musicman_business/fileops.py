@@ -64,8 +64,10 @@ def _copy_verified(src: Path, dst: Path) -> None:
         raise AppError("move_failed", f"Couldn't copy {src.name}: {exc.strerror or exc}", 500,
                        {"path": str(src)}) from exc
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        try:   # best effort: on a failing drive this can raise too, and must not hide the error above
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            log.warning("couldn't remove temp file %s", tmp)
 
 
 def _sidecars(src: Path) -> list[Path]:

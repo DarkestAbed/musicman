@@ -34,7 +34,7 @@ def _line(obj: dict) -> str:
     return json.dumps(obj, ensure_ascii=False) + "\n"
 
 
-Summary = Callable[[int, int], Awaitable[None]]
+Summary = Callable[[int, int], Awaitable[dict | None]]   # extra fields for the summary line
 
 
 async def batch_lines(items: Iterable[Any], handle: Callable[[Any], Awaitable[ItemResult]],
@@ -48,9 +48,9 @@ async def batch_lines(items: Iterable[Any], handle: Callable[[Any], Awaitable[It
                 done += 1
             else:
                 yield line
-        if on_summary is not None:
-            await on_summary(done, len(failures))
-        yield _line({"type": "summary", "done": done, "failed": len(failures), "failures": failures})
+        extra = await on_summary(done, len(failures)) if on_summary is not None else None
+        yield _line({"type": "summary", "done": done, "failed": len(failures), "failures": failures,
+                     **(extra or {})})
     finally:
         BATCH_ITEMS.observe(done + len(failures))
         BATCH_SECONDS.observe(time.perf_counter() - start)

@@ -55,16 +55,26 @@ async def preview(body: copyout.CopyRequest, deps: DepsDep):
     return copyout.summary(planned, free)
 
 
-MESSAGES = {"skip": "Already there", "older": "Older version on the drive; not replaced"}
+MESSAGES = {"copy": "Copied", "skip": "Already there", "older": "Older version on the drive; not replaced"}
 
 
-def _copy_track(t: copyout.PlannedTrack) -> None:
-    """Copy the track, then any sidecar not already there (blocking). Never overwrites."""
-    fileops._copy_verified(t.src, t.dst)
+def _add_sidecars(t: copyout.PlannedTrack) -> tuple[list[str], list[tuple[str, AppError]]]:
+    """Copy each sidecar the drive doesn't have yet (blocking). Never overwrites. Returns (added, failed)."""
+    added: list[str] = []
+    failed: list[tuple[str, AppError]] = []
     for side in fileops._sidecars(t.src):
         target = t.dst.with_suffix(side.suffix)
-        if not target.exists():
+        try:
+            if target.exists() or target.is_symlink():
+                continue
             fileops._copy_verified(side, target)
+            added.append(side.name)
+        except AppError as exc:
+            failed.append((side.name, exc))
+        except OSError as exc:
+            failed.append((side.name, AppError("move_failed", f"Couldn't copy {side.name}: {exc.strerror or exc}",
+                                               500)))
+    return added, failed
 
 
 @router.post("/library/copy")
@@ -76,30 +86,49 @@ async def copy(body: copyout.CopyRequest, deps: DepsDep):
                        507, {"needed": needed, "free": free})
     where = f"{body.dest_root}/{body.dest_path}".rstrip("/")
     counts = {"copy": 0, "skip": 0, "older": 0}
+    older: list[str] = []
 
     async def handle(t: copyout.PlannedTrack) -> ItemResult:
+        src, dst = f"music/{t.rel}", f"{where}/{t.rel}"
         try:
             copyout.destination(deps.roots, body.dest_root, body.dest_path)
-        except AppError as exc:
+        except (AppError, OSError) as exc:
             raise AppError("destination_gone", "The drive is no longer available", 410, {"path": t.rel}) from exc
-        if t.outcome in MESSAGES:
-            counts[t.outcome] += 1
-            return ItemResult(t.rec["id"], t.rel, MESSAGES[t.outcome])
+        if t.outcome == "missing":
+            msg = f"{t.src.name} is in the library list but no longer on disk; rescan the library"
+            await record(deps.data, "copy", "failed", t.rec["id"], src, dst, msg)
+            raise AppError("file_missing", msg, 404, {"path": t.rel})
         if t.outcome == "conflict":
-            raise AppError("target_exists", f"Something else is already at {where}/{t.rel}; nothing was overwritten",
+            raise AppError("target_exists", f"Something else is already at {dst}; nothing was overwritten",
                            409, {"path": t.rel})
-        try:
-            await asyncio.to_thread(_copy_track, t)
-        except AppError as exc:
-            exc.detail = {**(exc.detail or {}), "path": t.rel}
-            await record(deps.data, "copy", "failed", t.rec["id"], f"music/{t.rel}", f"{where}/{t.rel}", exc.message)
-            raise
-        await record(deps.data, "copy", "ok", t.rec["id"], f"music/{t.rel}", f"{where}/{t.rel}")
-        counts["copy"] += 1
-        return ItemResult(t.rec["id"], t.rel, "Copied")
+        if t.outcome == "copy":
+            try:
+                await asyncio.to_thread(fileops._copy_verified, t.src, t.dst)
+            except AppError as exc:
+                exc.detail = {**(exc.detail or {}), "path": t.rel}
+                await record(deps.data, "copy", "failed", t.rec["id"], src, dst, exc.message)
+                raise
+            await record(deps.data, "copy", "ok", t.rec["id"], src, dst)
+        counts[t.outcome] += 1
+        if t.outcome == "older":
+            older.append(t.rel)
+        added, failed = await asyncio.to_thread(_add_sidecars, t)
+        for name, exc in failed:
+            side_rel = str(PurePosixPath(t.rel).with_name(name))
+            await record(deps.data, "copy", "failed", t.rec["id"], f"music/{side_rel}", f"{where}/{side_rel}",
+                         exc.message)
+        msg = MESSAGES[t.outcome]
+        if failed:
+            names = ", ".join(n for n, _ in failed)
+            raise AppError("sidecar_failed", f"{msg}, but not {names} ({failed[0][1].message})", 500,
+                           {"path": t.rel})
+        if added and t.outcome != "copy":
+            msg += f"; added {', '.join(added)}"
+        return ItemResult(t.rec["id"], t.rel, msg)
 
-    async def summary(done: int, failed: int) -> None:
+    async def summary(done: int, failed: int) -> dict:
         await record(deps.data, "copy", "failed" if failed else "ok", None, None,
                      f"copy to {where}: {counts['copy']} copied, {counts['skip']} skipped, "
                      f"{counts['older']} older, {failed} failed")
+        return {"copied": counts["copy"], "skipped": counts["skip"], "older": older}
     return stream_batch(planned, handle, ident=lambda t: t.rec["id"], on_summary=summary)

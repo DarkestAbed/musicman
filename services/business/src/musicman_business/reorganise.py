@@ -1,4 +1,7 @@
 """Reorganise library: put every library file at the path its tags call for."""
+import asyncio
+import heapq
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
 from musicman_common.errors import AppError
@@ -32,42 +35,82 @@ async def plan(deps: Deps, album_artist: str | None, album: str | None) -> dict:
         if rel != f["rel_path"]:
             wanted[f["id"]] = rel
 
-    # settle collisions: a target is free only if nothing stays there and no earlier mover claimed it
+    exists = deps.roots.resolve
+    wanted, collisions = await asyncio.to_thread(
+        lambda: settle(by_id, wanted, lambda rel: exists("music", rel).exists()))
+    moves = await asyncio.to_thread(_ordered, by_id, wanted)
+    return {"moves": moves, "unplaceable": unplaceable, "collisions": collisions}
+
+
+def settle(by_id: dict[int, dict], wanted: dict[int, str],
+           exists: Callable[[str], bool]) -> tuple[dict[int, str], list[dict]]:
+    """Drop the moves whose target is taken; (moves that can go ahead, collisions).
+
+    A target is free only if nothing stays there and no earlier mover (by current path) claimed it. A mover
+    that has to stay keeps its own path, so whoever claimed that path now clashes with it too (a cascade).
+    Each target is looked up on disk once.
+    """
+    wanted = dict(wanted)
+    holder = {f["rel_path"]: i for i, f in by_id.items()}
+    leaving = {by_id[i]["rel_path"] for i in wanted}
+    on_disk: dict[str, bool] = {}
+    claimed: dict[str, int] = {}
     collisions: list[dict] = []
-    while True:
-        leaving = {by_id[i]["rel_path"]: i for i in wanted}
-        claimed: dict[str, int] = {}
-        clash = None
-        for fid in sorted(wanted, key=lambda i: by_id[i]["rel_path"]):
-            rel = wanted[fid]
-            stays = deps.roots.resolve("music", rel).exists() and rel not in leaving
-            if stays or rel in claimed:
-                clash = {"file_id": fid, "path": by_id[fid]["rel_path"], "to": rel,
-                         "with_file_id": claimed.get(rel) or _holder(files, rel)}
-                break
+
+    def stay(fid: int, rel: str, with_id: int | None) -> None:
+        while True:
+            collisions.append({"file_id": fid, "path": by_id[fid]["rel_path"], "to": rel, "with_file_id": with_id})
+            del wanted[fid]
+            own = by_id[fid]["rel_path"]
+            leaving.discard(own)
+            nxt = claimed.pop(own, None)   # whoever was moving into this file's path now clashes with it
+            if nxt is None:
+                return
+            fid, rel, with_id = nxt, own, holder.get(own)
+
+    for fid in sorted(wanted, key=lambda i: by_id[i]["rel_path"]):
+        if fid not in wanted:
+            continue
+        rel = wanted[fid]
+        if rel not in on_disk:
+            on_disk[rel] = exists(rel)
+        if (on_disk[rel] and rel not in leaving) or rel in claimed:
+            stay(fid, rel, claimed.get(rel) or holder.get(rel))
+        else:
             claimed[rel] = fid
-        if clash is None:
-            break
-        collisions.append(clash)
-        del wanted[clash["file_id"]]   # it stays put, so its own path is no longer freed
-
-    return {"moves": _ordered(by_id, wanted), "unplaceable": unplaceable, "collisions": collisions}
-
-
-def _holder(files: list[dict], rel: str) -> int | None:
-    return next((f["id"] for f in files if f["rel_path"] == rel), None)
+    return wanted, collisions
 
 
 def _ordered(by_id: dict[int, dict], wanted: dict[int, str]) -> list[dict]:
-    remaining = [{"file_id": i, "from": by_id[i]["rel_path"], "to": wanted[i], "park": False}
-                 for i in sorted(wanted, key=lambda i: by_id[i]["rel_path"])]
+    """Moves so each target is free when its turn comes; the first ready move by current path goes next."""
+    moves = [{"file_id": i, "from": by_id[i]["rel_path"], "to": wanted[i], "park": False}
+             for i in sorted(wanted, key=lambda i: by_id[i]["rel_path"])]
+    occupied = {m["from"]: n for n, m in enumerate(moves)}        # paths still held by a file yet to move
+    ready = [n for n, m in enumerate(moves) if m["to"] not in occupied]
+    heapq.heapify(ready)
+    done = [False] * len(moves)
     order: list[dict] = []
-    while remaining:
-        occupied = {m["from"] for m in remaining if not m["park"]}
-        ready = next((m for m in remaining if m["to"] not in occupied or m["to"] == m["from"]), None)
-        if ready is None:  # a cycle: park the first file so the others can move
-            next(m for m in remaining if not m["park"])["park"] = True
+    next_park = 0
+
+    def free(path: str) -> None:
+        n = occupied.pop(path, None)
+        if n is not None:
+            waiting = into.get(path)
+            if waiting is not None and not done[waiting]:
+                heapq.heappush(ready, waiting)
+
+    into = {m["to"]: n for n, m in enumerate(moves)}
+    while len(order) < len(moves):
+        if not ready:   # a cycle: park the first file still waiting so the others can move
+            while done[next_park] or moves[next_park]["park"]:
+                next_park += 1
+            moves[next_park]["park"] = True
+            free(moves[next_park]["from"])
             continue
-        remaining.remove(ready)
-        order.append(ready)
+        n = heapq.heappop(ready)
+        if done[n]:
+            continue
+        done[n] = True
+        order.append(moves[n])
+        free(moves[n]["from"])
     return order
