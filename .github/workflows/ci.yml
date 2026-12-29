@@ -14,17 +14,26 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2 (it publishes no v10 tag)
       - name: Install ffmpeg (the tests make their audio samples with it)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        # a static build from GitHub: the runner's apt mirror can take over 15 minutes for ffmpeg's 80 packages
+        env:
+          BUILD: ffmpeg-n8.1-latest-linux64-gpl-8.1
+        run: |
+          curl -fsSL --retry 3 "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$BUILD.tar.xz" \
+            | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$BUILD/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/$BUILD/bin/ffmpeg" -version | head -1
       - run: uv sync --all-packages --python 3.12 --frozen
       - run: uv run ruff check .
       - run: uv run pytest -q
 
   publish:
     needs: test
+    timeout-minutes: 30
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
