@@ -79,6 +79,8 @@ def _summary(p: dict) -> P:
         parts.append(f"{p['conflicts']} blocked by other files (not overwritten)")
     if p.get("missing"):
         parts.append(f"{p['missing']} missing from the library folder (rescan the library)")
+    if p.get("refused"):
+        parts.append(f"{p['refused']} outside the library folder (not copied)")
     return P(" · ".join(parts), " · ", Strong(f"{_gb(p['free'])} free"))
 
 

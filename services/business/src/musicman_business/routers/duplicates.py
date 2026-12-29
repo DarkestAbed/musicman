@@ -11,7 +11,7 @@ from ..deps import Deps, DepsDep
 from ..duplicates import candidate as _cand
 from ..duplicates import find_duplicates, merge_fields, merge_preview, rank, ranked_members
 from ..editing import save_tags
-from ..layout import library_rel_path
+from ..layout import incoming_status, library_rel_path
 from ..metrics import DUPLICATE_GROUPS
 from ..quality import label, quality_key
 from ..scanner import require_file
@@ -123,7 +123,8 @@ async def resolve(gid: int, body: Resolve, deps: DepsDep):
     if takes_library_slot:
         await move_to_library(deps, await deps.data.get_file(winner["id"]), compilation=False)
     elif winner["root"] == "incoming":
-        await deps.data.patch_file(winner["id"], status="new")
+        fresh = await deps.data.get_file(winner["id"])
+        await deps.data.patch_file(winner["id"], status=incoming_status(fresh.get("tags") or {}))
     await deps.data.patch_group(gid, "resolved")
     await record(deps.data, "duplicate_resolved", "ok", winner["id"], None, None)
     return await deps.data.get_file(winner["id"])

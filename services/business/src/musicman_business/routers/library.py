@@ -174,25 +174,49 @@ async def reorganise_preview(body: Scope, deps: DepsDep):
     return await reorganise.plan(deps, body.album_artist, body.album)
 
 
-async def _park(deps: Deps, m: dict) -> str:
+async def _park(deps: Deps, m: dict) -> None:
+    """Rename a file in a cycle out of the way (visible, so a later run can finish it); its move uses the new name.
+
+    If it is already gone from disk, its record is marked missing at that name, so the move into its place
+    can go ahead; its own move then fails on its own row.
+    """
     src = deps.roots.resolve("music", m["from"])
     spot = fileops.free_name(src.with_name(f"{src.stem} (moving){src.suffix}"))
-    await asyncio.to_thread(fileops.move, src, spot, same_mount=True)
     rel = spot.relative_to(deps.roots.path("music")).as_posix()
-    await deps.data.patch_file(m["file_id"], rel_path=rel)
-    return rel
+    try:
+        await asyncio.to_thread(fileops.move, src, spot, same_mount=True)
+    except AppError as exc:
+        await record(deps.data, "reorganise", "failed", m["file_id"], f"music/{m['from']}", f"music/{rel}",
+                     exc.message)
+        if exc.kind != "file_missing":
+            raise
+        await deps.data.patch_file(m["file_id"], rel_path=rel, status="missing")
+    else:
+        await deps.data.patch_file(m["file_id"], rel_path=rel)
+        await record(deps.data, "reorganise", "ok", m["file_id"], f"music/{m['from']}", f"music/{rel}")
+    m["from"] = rel
+
+
+def _work(p: dict) -> list[tuple[str, dict, dict | None]]:
+    """Moves in order, each with the parked file (if any) that has to leave its place first."""
+    parks = {m["from"]: m for m in p["moves"] if m["park"]}
+    return ([("move", m, parks.pop(m["to"], None)) for m in p["moves"]]
+            + [("collision", c, None) for c in p["collisions"]])
 
 
 @router.post("/library/reorganise")
 async def reorganise_run(body: Scope, deps: DepsDep):
     p = await reorganise.plan(deps, body.album_artist, body.album)
-    for m in p["moves"]:
-        if m["park"]:  # a cycle: rename this file out of the way first (visible, so a later run can finish it)
-            m["from"] = await _park(deps, m)
-    work = [("move", m) for m in p["moves"]] + [("collision", c) for c in p["collisions"]]
+    work = _work(p)
 
     async def handle(item) -> ItemResult:
-        kind, m = item
+        kind, m, parked = item
+        if parked is not None:
+            try:
+                await _park(deps, parked)
+            except AppError as exc:
+                exc.detail = {**(exc.detail or {}), "path": m["from"]}
+                raise
         rec = await deps.data.get_file(m["file_id"])
         if kind == "collision":
             await flag_clash(deps, rec, "music", m["to"])

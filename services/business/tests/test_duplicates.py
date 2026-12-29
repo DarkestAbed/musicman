@@ -57,7 +57,7 @@ def test_resolve_merges_and_removes_loser(client, audio_samples, roots, lines):
     assert read_tags(hi).genre == "Rock" and read_cover(hi) == PNG
     assert not lo.exists() and (roots.path("removed") / "incoming" / "a.mp3").exists()
     assert client.get("/duplicates").json() == []
-    assert client.get(f"/files/{winner}").json()["status"] == "new"
+    assert client.get(f"/files/{winner}").json()["status"] == "ready"   # an incoming status, not "new"
 
 
 def test_resolve_upgrade_replaces_library_file(client, audio_samples, roots, lines):

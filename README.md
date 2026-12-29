@@ -15,8 +15,8 @@ Three services in one Compose file:
 ```bash
 cp .env.example .env              # fill in paths, LAN/Tailscale IPs, PUID/PGID, MB_CONTACT
 docker network create monitoring  # once; shared with a future Prometheus/Loki stack
-set -a; . ./.env; set +a          # create every host folder yourself: ones Docker creates are owned by root
-mkdir -p "$INCOMING_DIR" "$MUSIC_DIR" "$REMOVED_DIR" "$DATA_DIR" "$TARGETS_DIR"
+# create every host folder yourself: ones Docker creates are owned by root (a subshell, so nothing stays exported)
+( set -a; . ./.env; mkdir -p "$INCOMING_DIR" "$MUSIC_DIR" "$REMOVED_DIR" "$DATA_DIR" "$TARGETS_DIR" )
 docker compose up -d --build
 scripts/smoke.sh                  # optional: checks health, ports and a scan end to end
 ```

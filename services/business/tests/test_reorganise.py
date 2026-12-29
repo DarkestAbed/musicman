@@ -120,3 +120,26 @@ def test_ordering_a_long_chain_is_fast():
     order = reorganise._ordered(by_id, wanted)
     assert time.perf_counter() - start < 2
     assert [m["file_id"] for m in order] == list(range(n - 1, -1, -1))
+
+
+def _swap(client, audio_samples, roots):
+    _lib(client, audio_samples, roots, "AA/Al/01 - One.mp3", track_no=2, title="Two")
+    _lib(client, audio_samples, roots, "AA/Al/02 - Two.mp3", track_no=1, title="One")
+    client.post("/scan/music")
+
+
+def test_a_missing_file_in_a_cycle_fails_only_its_own_rows(client, audio_samples, roots, lines):
+    _swap(client, audio_samples, roots)
+    (roots.path("music") / "AA/Al/01 - One.mp3").unlink()       # the file to park: gone from disk, still listed
+    r = client.post("/library/reorganise", json={})
+    assert r.status_code == 200, r.text
+    out = lines(r)
+    assert out[-1]["done"] >= 1, out
+    assert _titles_at(roots, "AA/Al/01 - One.mp3") == ["One"]   # the other file still reached its place
+
+
+def test_parking_a_file_is_in_activity(client, audio_samples, roots, lines):
+    _swap(client, audio_samples, roots)
+    lines(client.post("/library/reorganise", json={}))
+    acts = client.get("/activity", params={"action": "reorganise"}).json()["items"]
+    assert any((a["dst"] or "").endswith(" (moving).mp3") and a["outcome"] == "ok" for a in acts), acts

@@ -39,3 +39,21 @@ def test_search_migration_backfills_existing_rows(tmp_path):
     conn.commit()
     migrate(conn)
     assert conn.execute("SELECT search FROM files").fetchone()[0] == "sigur ros a.mp3"
+
+
+def test_search_migration_runs_on_older_sqlite_and_matches_new_rows(tmp_path):
+    # concat_ws needs SQLite 3.44; the migration must not depend on it, and must fold like new rows do
+    from musicman_data.db import MIGRATIONS
+    from musicman_data.routers.files import _derived
+    assert "concat_ws" not in (MIGRATIONS / "002_search.sql").read_text()
+    folder = tmp_path / "m"
+    folder.mkdir()
+    (folder / "001_init.sql").write_text((MIGRATIONS / "001_init.sql").read_text())
+    conn = connect(str(tmp_path / "m.db"))
+    migrate(conn, folder)
+    conn.execute("INSERT INTO files (root, rel_path, size, mtime, status, info, tags, title, album) "
+                 "VALUES ('music', 'Ó/x.mp3', 1, 1, 'library', '{}', '{}', 'Canción', 'Al')")
+    (folder / "002_search.sql").write_text((MIGRATIONS / "002_search.sql").read_text())
+    migrate(conn, folder)
+    got = conn.execute("SELECT search FROM files").fetchone()[0]
+    assert got == _derived({}, {"title": "Canción", "album": "Al"}, "Ó/x.mp3")["search"]

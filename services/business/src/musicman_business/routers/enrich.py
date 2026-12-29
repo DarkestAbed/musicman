@@ -41,7 +41,7 @@ async def _load(deps: Deps, ids: list[int]) -> dict[int, dict]:
 
 async def _needs_review(deps: Deps, rec: dict) -> None:
     """Suggestions found online wait for the owner: the incoming file goes back to needs review."""
-    if rec["root"] == "incoming":
+    if rec["root"] == "incoming" and rec.get("status") != "duplicate":   # a duplicate stays one until resolved
         await deps.data.patch_file(rec["id"], status="needs_review")
 
 

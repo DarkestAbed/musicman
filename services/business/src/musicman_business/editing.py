@@ -51,6 +51,6 @@ async def save_tags(deps: Deps, rec: dict, fields: TagFields, cover: bytes | Non
         fileops.prune_empty_dirs(src.parent, deps.roots.path("music"))
         path, rel = dst, new_rel
     snap = await asyncio.to_thread(file_snapshot, path)
-    if rec["root"] == "incoming":
+    if rec["root"] == "incoming" and rec.get("status") != "duplicate":   # a duplicate stays one until resolved
         snap["status"] = incoming_status(snap["tags"])
     return await deps.data.patch_file(rec["id"], rel_path=rel, **snap)

@@ -12,7 +12,7 @@ from .. import fileops
 from ..activity import record
 from ..deps import Deps, DepsDep
 from ..durable import fsync_dir
-from ..layout import MAX_COMPONENT_BYTES, sanitize
+from ..layout import MAX_COMPONENT_BYTES, incoming_status, sanitize
 from ..scanner import scan_one
 from ..streaming import ItemResult, stream_batch
 from ..tags.io import AUDIO_EXTS, TMP_SUFFIX, tmp_path_for
@@ -91,7 +91,8 @@ async def _sync_records(deps: Deps, root: str, rel: str, to_root: str, to_rel: s
         if f["rel_path"] == rel or f["rel_path"].startswith(prefix):
             new_rel = to_rel + f["rel_path"][len(rel):]
             if to_root in DB_ROOTS:
-                await deps.data.patch_file(f["id"], root=to_root, rel_path=new_rel, status=DB_ROOTS[to_root])
+                status = incoming_status(f.get("tags") or {}) if to_root == "incoming" else DB_ROOTS[to_root]
+                await deps.data.patch_file(f["id"], root=to_root, rel_path=new_rel, status=status)
             else:
                 await deps.data.patch_file(f["id"], status="missing")
 

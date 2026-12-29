@@ -27,6 +27,11 @@ def _tick(name: str, value: str):
     return Input(type="checkbox", name=name, value=value)
 
 
+def _select_all(name: str):
+    return Label(Input(type="checkbox", onclick=f"document.querySelectorAll('input[name={name}]')"
+                                                ".forEach(c => c.checked = this.checked)"), " Select all")
+
+
 async def browse(client, album_artist: str | None):
     """Album artists, or one album artist's albums. Each level links one step down."""
     albums = await client.get("/library/albums", album_artist=album_artist)
@@ -36,15 +41,16 @@ async def browse(client, album_artist: str | None):
             counts[a["album_artist"]] = counts.get(a["album_artist"], 0) + 1
         items = [Li(_tick("album_artist_sel", name), " ", A(name, href="/library?" + urlencode({"album_artist": name})),
                     Small(f" {n} album{'s' if n != 1 else ''}", cls="muted")) for name, n in counts.items()]
-        title, reorg = "Library", "/library/reorganise"
+        title, reorg, tick = "Library", "/library/reorganise", "album_artist_sel"
     else:
         items = [Li(_tick("album_sel", json.dumps([album_artist, a["album"]], ensure_ascii=False)), " ",
                     A(a["album"], href="/library?" + urlencode({"album_artist": album_artist, "album": a["album"]})),
                     Small(f" {a['tracks']} tracks", cls="muted")) for a in albums]
-        title, reorg = f"Library · {album_artist}", "/library/reorganise?" + urlencode({"album_artist": album_artist})
+        title, reorg, tick = (f"Library · {album_artist}",
+                              "/library/reorganise?" + urlencode({"album_artist": album_artist}), "album_sel")
     return Page("Library", H1(title), _search(), Div(cls="actions")(_rescan(), A("Reorganise…", href=reorg),
                                                                      Spinner()),
-                Form(action="/copy", method="get")(Div(cls="actions")(CopyButton()), Ul(*items))
+                Form(action="/copy", method="get")(Div(cls="actions")(CopyButton(), _select_all(tick)), Ul(*items))
                 if items else P("Nothing in the library yet."), Div(id="batch"), active="/library")
 
 

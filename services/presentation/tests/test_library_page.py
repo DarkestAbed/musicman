@@ -67,3 +67,10 @@ def test_track_list_offers_select_all_matches(client, bus, rec):
     r = client.get("/library", params={"q": "beat"})
     assert "Select all 250 matches" in r.text and 'name="all_matches"' in r.text
     assert 'name="q" value="beat"' in r.text and 'formaction="/copy"' in r.text
+
+
+def test_album_artist_and_album_lists_have_select_all(client, bus):
+    bus.get("/library/albums").mock(return_value=httpx.Response(200, json=ALBUMS[:2]))
+    for params, name in (({}, "album_artist_sel"), ({"album_artist": "AA"}, "album_sel")):
+        r = client.get("/library", params=params)
+        assert f"input[name={name}]" in r.text and "Select all" in r.text

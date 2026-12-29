@@ -90,3 +90,11 @@ def test_preview_mentions_missing_library_files():
     html = to_xml(_summary({"tracks": 2, "bytes_total": 10, "bytes_to_copy": 5, "skipped": 0, "older": 0,
                             "conflicts": 0, "missing": 1, "free": 100}))
     assert "1 missing from the library folder" in html
+
+
+def test_preview_mentions_refused_tracks():
+    from fasthtml.common import to_xml
+    from musicman_presentation.pages.copy import _summary
+    html = to_xml(_summary({"tracks": 2, "bytes_total": 10, "bytes_to_copy": 5, "skipped": 0, "older": 0,
+                            "conflicts": 0, "missing": 0, "refused": 1, "free": 100}))
+    assert "1 outside the library folder (not copied)" in html

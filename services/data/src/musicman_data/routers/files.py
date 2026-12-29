@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from musicman_common.errors import AppError
 from pydantic import BaseModel
 
-from ..db import fold, session
+from ..db import fold, search_text, session
 
 router = APIRouter(prefix="/files")
 
@@ -60,8 +60,8 @@ def row_to_record(row) -> dict:
 def _derived(info: dict, tags: dict, rel_path: str) -> dict:
     d = {k: tags.get(k) for k in INDEXED_TAGS}
     d["duration"] = info.get("duration")
-    d["search"] = fold(" ".join(v for v in (tags.get("title"), tags.get("artist"), tags.get("album"),
-                                             tags.get("album_artist"), rel_path) if v))
+    d["search"] = search_text(tags.get("title"), tags.get("artist"), tags.get("album"), tags.get("album_artist"),
+                              rel_path)
     return d
 
 

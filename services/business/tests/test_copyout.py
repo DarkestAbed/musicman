@@ -355,3 +355,63 @@ def test_summary_line_separates_copied_skipped_and_lists_older(client, audio_sam
     os.utime(roots.path("music") / b, (t, t))
     s = _copy(client, lines, [ids[a], ids[b]])[-1]
     assert s["copied"] == 0 and s["skipped"] == 1 and s["older"] == [b]
+
+
+# ---- minor fixes ----
+
+def test_blank_folder_name_is_refused(client, roots, on_drive):
+    (roots.path("media") / "K").mkdir()
+    r = client.post("/fs/mkdir", json={"root": "media", "path": "K", "name": "   "})
+    assert r.status_code == 422 and list((roots.path("media") / "K").iterdir()) == []
+
+
+def test_mkdir_failure_is_a_clear_error(client, roots, on_drive, monkeypatch):
+    import pathlib
+    (roots.path("media") / "K").mkdir()
+
+    def refuse(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(pathlib.Path, "mkdir", refuse)
+    r = client.post("/fs/mkdir", json={"root": "media", "path": "K", "name": "MUSIC"})
+    assert r.status_code == 403 and "Permission denied" in r.json()["error"]["message"]
+
+
+def test_space_check_counts_sidecars_and_speaks_in_megabytes(client, audio_samples, roots, dest, monkeypatch):
+    ids = _two_tracks(client, audio_samples, roots)
+    (roots.path("music") / "AA/Al/01 - Song.lrc").write_bytes(b"x" * 50_000)
+    tracks = sum((roots.path("music") / r).stat().st_size for r in ids)
+    assert _preview(client, file_ids=list(ids.values()))["bytes_to_copy"] == tracks + 50_000
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10**9, 0, tracks))
+    r = client.post("/library/copy", json={"selection": {"file_ids": list(ids.values())}, **DEST})
+    err = r.json()["error"]
+    assert r.status_code == 507 and " MB needed" in err["message"] and str(tracks) not in err["message"]
+
+
+def test_folders_are_made_only_below_the_chosen_folder(tmp_path):
+    from musicman_business import copyout
+    from musicman_common.errors import AppError
+    chosen = tmp_path / "K" / "MUSIC"                  # the drive went away: its folder is gone
+    with pytest.raises(AppError) as e:
+        copyout.make_dirs(chosen, chosen / "AA" / "Al", dev=None)
+    assert e.value.kind == "destination_gone" and not chosen.exists()
+    chosen.mkdir(parents=True)
+    copyout.make_dirs(chosen, chosen / "AA" / "Al", dev=chosen.stat().st_dev)
+    assert (chosen / "AA" / "Al").is_dir()
+    with pytest.raises(AppError) as e:
+        copyout.make_dirs(chosen, chosen / "BB", dev=chosen.stat().st_dev + 1)   # now on another filesystem
+    assert e.value.kind == "destination_gone"
+
+
+def test_a_track_outside_the_library_fails_only_its_row(client, audio_samples, roots, dest, lines, tmp_path):
+    ids = _two_tracks(client, audio_samples, roots)
+    outside = tmp_path / "elsewhere.mp3"
+    link = roots.path("music") / "AA/Al/02 - Two.mp3"
+    outside.write_bytes(link.read_bytes())
+    link.unlink()
+    link.symlink_to(outside)
+    p = _preview(client, file_ids=list(ids.values()))
+    assert p["tracks"] == 2 and p["refused"] == 1
+    out = _copy(client, lines, list(ids.values()))
+    row = next(r for r in _items(out) if r["path"] == "AA/Al/02 - Two.mp3")
+    assert not row["ok"] and row["error"]["kind"] == "path_outside_roots"
+    assert (dest / "AA/Al/01 - Song.mp3").exists() and not (dest / "AA/Al/02 - Two.mp3").exists()

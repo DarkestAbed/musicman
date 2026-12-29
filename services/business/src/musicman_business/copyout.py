@@ -15,7 +15,7 @@ from .deps import Deps
 from .paths import Roots
 
 MTIME_SLACK = 2.0   # FAT stores modification times to 2 s
-Outcome = Literal["copy", "skip", "older", "conflict", "missing"]
+Outcome = Literal["copy", "skip", "older", "conflict", "missing", "refused"]
 
 
 class AlbumRef(BaseModel):
@@ -50,6 +50,8 @@ class PlannedTrack:
     rel: str
     outcome: Outcome
     size: int
+    extra: int = 0                   # sidecars the drive doesn't have yet
+    error: AppError | None = None    # why a refused track can't be copied
 
 
 def is_copy_root(root: str) -> bool:
@@ -126,18 +128,65 @@ def plan(roots: Roots, records: list[dict], dest_root: str, dest_path: str) -> l
     out = []
     for rec in records:
         rel = rec["rel_path"]
-        src = roots.resolve("music", rel)
-        dst = roots.resolve(dest_root, (PurePosixPath(dest_path) / rel).as_posix() if dest_path else rel)
+        try:
+            src = roots.resolve("music", rel)
+            dst = roots.resolve(dest_root, (PurePosixPath(dest_path) / rel).as_posix() if dest_path else rel)
+        except AppError as exc:   # e.g. a link pointing outside the library: this track only
+            exc.detail = {**(exc.detail if isinstance(exc.detail, dict) else {}), "path": rel}
+            out.append(PlannedTrack(rec, Path(rel), Path(rel), rel, "refused", 0, error=exc))
+            continue
         if not src.is_file():
             out.append(PlannedTrack(rec, src, dst, rel, "missing", 0))
             continue
-        out.append(PlannedTrack(rec, src, dst, rel, outcome_for(src, dst), src.stat().st_size))
+        outcome = outcome_for(src, dst)
+        extra = 0 if outcome == "conflict" else sum(
+            side.stat().st_size for side in _sidecars(src) if not dst.with_suffix(side.suffix).exists())
+        out.append(PlannedTrack(rec, src, dst, rel, outcome, src.stat().st_size, extra))
     return out
 
 
+def _sidecars(src: Path) -> list[Path]:
+    from .fileops import _sidecars as sidecars
+    return sidecars(src)
+
+
+def needed(planned: list[PlannedTrack]) -> int:
+    """Bytes the copy will write: new tracks plus sidecars the drive doesn't have."""
+    return sum((t.size if t.outcome == "copy" else 0) + t.extra for t in planned)
+
+
+def human(n: int) -> str:
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.1f} MB"
+
+
+def make_dirs(folder: Path, target_dir: Path, dev: int | None) -> None:
+    """Create target_dir one level at a time below the chosen folder, never the folder itself.
+
+    If the drive was unplugged, its folder is gone (or is now on the server's disk: another st_dev), and
+    nothing is created there.
+    """
+    gone = AppError("destination_gone", "The drive is no longer available", 410,
+                    {"path": target_dir.relative_to(folder).as_posix()})
+    try:
+        if not folder.is_dir():
+            raise gone
+        cur = folder
+        for part in target_dir.relative_to(folder).parts:
+            cur = cur / part
+            try:
+                cur.mkdir()
+            except FileExistsError:
+                pass
+        if dev is not None and target_dir.stat().st_dev != dev:
+            raise gone
+    except OSError as exc:
+        raise gone from exc
+
+
 def summary(planned: list[PlannedTrack], free: int) -> dict:
-    count = {o: sum(1 for t in planned if t.outcome == o) for o in ("copy", "skip", "older", "conflict", "missing")}
+    count = {o: sum(1 for t in planned if t.outcome == o)
+             for o in ("copy", "skip", "older", "conflict", "missing", "refused")}
     return {"tracks": len(planned), "bytes_total": sum(t.size for t in planned),
-            "bytes_to_copy": sum(t.size for t in planned if t.outcome == "copy"),
+            "bytes_to_copy": needed(planned),
             "skipped": count["skip"], "older": count["older"], "conflicts": count["conflict"],
-            "missing": count["missing"], "free": free}
+            "missing": count["missing"], "refused": count["refused"], "free": free}

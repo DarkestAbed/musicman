@@ -1,6 +1,9 @@
 """Make writes survive a power cut: flush a file's bytes, then the folder entry that names it."""
+import logging
 import os
 from pathlib import Path
+
+log = logging.getLogger("musicman.durable")
 
 
 def fsync_file(path: Path) -> None:
@@ -19,6 +22,8 @@ def fsync_dir(path: Path) -> None:
         return
     try:
         os.fsync(fd)
+    except OSError as exc:   # some filesystems refuse to flush a folder; the file itself is already written
+        log.warning("couldn't flush folder %s: %s", path, exc)
     finally:
         os.close(fd)
 

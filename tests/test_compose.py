@@ -37,3 +37,9 @@ def test_readme_creates_every_host_folder_before_first_start():
     readme = (Path(__file__).parent.parent / "README.md").read_text()
     for var in ["INCOMING_DIR", "MUSIC_DIR", "REMOVED_DIR", "DATA_DIR", "TARGETS_DIR"]:
         assert var in readme.split("## Run")[1].split("##")[0], var
+
+
+def test_readme_reads_env_in_a_subshell():
+    # exported shell variables beat .env in Compose, so later .env edits would be ignored in that shell
+    run = (Path(__file__).parent.parent / "README.md").read_text().split("## Run")[1].split("##")[0]
+    assert "( set -a; . ./.env; mkdir -p" in run and "set -a; . ./.env; set +a" not in run

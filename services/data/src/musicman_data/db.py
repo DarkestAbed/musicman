@@ -16,6 +16,11 @@ def fold(s: str | None) -> str | None:
     return "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c))
 
 
+def search_text(*parts: str | None) -> str:
+    """The folded text the search box matches: the given fields that are set, joined by spaces."""
+    return fold(" ".join(p for p in parts if p))
+
+
 def db_path() -> str:
     return os.environ.get("DB_PATH", "/data/musicman.db")
 
@@ -24,6 +29,7 @@ def connect(path: str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path or db_path(), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.create_function("fold", 1, fold, deterministic=True)
+    conn.create_function("search_text", -1, search_text, deterministic=True)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")

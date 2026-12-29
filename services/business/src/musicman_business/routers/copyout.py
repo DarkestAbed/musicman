@@ -25,14 +25,19 @@ class MkdirBody(BaseModel):
 @router.post("/fs/mkdir")
 async def mkdir(body: MkdirBody, deps: DepsDep):
     copyout.destination(deps.roots, body.root, body.path)
-    name = sanitize(body.name)
-    if not name:
+    if not body.name.strip():
         raise AppError("invalid_request", "Give the new folder a name", 422)
+    name = sanitize(body.name)
     rel = (PurePosixPath(body.path) / name).as_posix() if body.path else name
     new = deps.roots.resolve(body.root, rel)
     if new.exists():
         raise AppError("target_exists", f"{name} already exists here", 409, {"path": rel})
-    new.mkdir()
+    try:
+        new.mkdir()
+    except OSError as exc:
+        status = 403 if isinstance(exc, PermissionError) else 500
+        raise AppError("mkdir_failed", f"Couldn't create {name}: {exc.strerror or exc}", status,
+                       {"path": rel}) from exc
     return {"root": body.root, "path": rel}
 
 
@@ -42,16 +47,17 @@ async def space(root: str, deps: DepsDep, path: str = ""):
     return {"free": shutil.disk_usage(folder).free}
 
 
-async def _planned(body: copyout.CopyRequest, deps) -> tuple[list[copyout.PlannedTrack], int]:
+async def _planned(body: copyout.CopyRequest, deps) -> tuple[list[copyout.PlannedTrack], int, int]:
+    """(tracks, free bytes, the chosen folder's filesystem id)."""
     folder = copyout.destination(deps.roots, body.dest_root, body.dest_path)
     records = await copyout.expand(deps, body.selection)
     planned = await asyncio.to_thread(copyout.plan, deps.roots, records, body.dest_root, body.dest_path)
-    return planned, shutil.disk_usage(folder).free
+    return planned, shutil.disk_usage(folder).free, folder.stat().st_dev
 
 
 @router.post("/library/copy/preview")
 async def preview(body: copyout.CopyRequest, deps: DepsDep):
-    planned, free = await _planned(body, deps)
+    planned, free, _ = await _planned(body, deps)
     return copyout.summary(planned, free)
 
 
@@ -79,11 +85,11 @@ def _add_sidecars(t: copyout.PlannedTrack) -> tuple[list[str], list[tuple[str, A
 
 @router.post("/library/copy")
 async def copy(body: copyout.CopyRequest, deps: DepsDep):
-    planned, free = await _planned(body, deps)
-    needed = sum(t.size for t in planned if t.outcome == "copy")
+    planned, free, dev = await _planned(body, deps)
+    needed = copyout.needed(planned)
     if needed > free:
-        raise AppError("insufficient_space", f"Not enough space on the drive: {needed} bytes needed, {free} free",
-                       507, {"needed": needed, "free": free})
+        raise AppError("insufficient_space", f"Not enough space on the drive: {copyout.human(needed)} needed, "
+                       f"{copyout.human(free)} free", 507, {"needed": needed, "free": free})
     where = f"{body.dest_root}/{body.dest_path}".rstrip("/")
     counts = {"copy": 0, "skip": 0, "older": 0}
     older: list[str] = []
@@ -91,9 +97,12 @@ async def copy(body: copyout.CopyRequest, deps: DepsDep):
     async def handle(t: copyout.PlannedTrack) -> ItemResult:
         src, dst = f"music/{t.rel}", f"{where}/{t.rel}"
         try:
-            copyout.destination(deps.roots, body.dest_root, body.dest_path)
+            folder = copyout.destination(deps.roots, body.dest_root, body.dest_path)
         except (AppError, OSError) as exc:
             raise AppError("destination_gone", "The drive is no longer available", 410, {"path": t.rel}) from exc
+        if t.outcome == "refused":
+            await record(deps.data, "copy", "failed", t.rec["id"], src, dst, t.error.message)
+            raise t.error
         if t.outcome == "missing":
             msg = f"{t.src.name} is in the library list but no longer on disk; rescan the library"
             await record(deps.data, "copy", "failed", t.rec["id"], src, dst, msg)
@@ -101,6 +110,11 @@ async def copy(body: copyout.CopyRequest, deps: DepsDep):
         if t.outcome == "conflict":
             raise AppError("target_exists", f"Something else is already at {dst}; nothing was overwritten",
                            409, {"path": t.rel})
+        try:
+            await asyncio.to_thread(copyout.make_dirs, folder, t.dst.parent, dev)
+        except AppError as exc:
+            exc.detail = {"path": t.rel}
+            raise
         if t.outcome == "copy":
             try:
                 await asyncio.to_thread(fileops._copy_verified, t.src, t.dst)

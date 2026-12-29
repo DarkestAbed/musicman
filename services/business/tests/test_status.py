@@ -59,3 +59,41 @@ def test_library_files_keep_library_status_after_a_save(client, roots, audio_sam
     fid = client.get("/files", params={"root": "music"}).json()["items"][0]["id"]
     client.put(f"/files/{fid}/tags", json={"fields": COMPLETE | {"genre": "Pop"}, "accepted_suggestion_ids": []})
     assert client.get(f"/files/{fid}").json()["status"] == "library"
+
+
+def test_files_moved_into_incoming_get_an_incoming_status(client, roots, audio_samples):
+    _put(audio_samples, roots, "a.mp3", **COMPLETE)
+    _put(audio_samples, roots, "b.mp3", title="T")
+    client.post("/scan/incoming")
+    for name in ("a.mp3", "b.mp3"):
+        r = client.post("/fs/move", json={"root": "incoming", "path": name, "to_root": "incoming", "to_path": "sub"})
+        assert r.status_code == 200, r.text
+    assert _status(client, "sub/a.mp3")["status"] == "ready"
+    assert _status(client, "sub/b.mp3")["status"] == "needs_review"
+
+
+def test_editing_a_duplicate_keeps_it_a_duplicate(client, roots, audio_samples, lines):
+    _put(audio_samples, roots, "a.mp3", **COMPLETE)
+    _put(audio_samples, roots, "b.mp3", **COMPLETE)
+    client.post("/scan/incoming")
+    lines(client.post("/duplicates/detect"))
+    fid = _status(client, "a.mp3")["id"]
+    assert _status(client, "a.mp3")["status"] == "duplicate"
+    r = client.put(f"/files/{fid}/tags", json={"fields": COMPLETE | {"genre": "Pop"}, "accepted_suggestion_ids": []})
+    assert r.status_code == 200, r.text
+    assert _status(client, "a.mp3")["status"] == "duplicate"
+
+
+async def test_new_suggestions_keep_a_duplicate_a_duplicate():
+    from musicman_business.routers.enrich import _needs_review
+    patched = []
+
+    class Data:
+        async def patch_file(self, fid, **kw):
+            patched.append(kw)
+
+    class D:
+        data = Data()
+    await _needs_review(D(), {"id": 1, "root": "incoming", "status": "duplicate"})
+    await _needs_review(D(), {"id": 2, "root": "incoming", "status": "ready"})
+    assert patched == [{"status": "needs_review"}]
