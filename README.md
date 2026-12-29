@@ -133,8 +133,8 @@ scripts/publish.sh --dry-run      # builds and tags only, to check first
 It refuses to publish uncommitted changes, so every tag names a commit. Each image is labelled with that
 commit and links to the `DarkestAbed/musicman` repository on GitHub.
 
-**After the first push only:** GHCR creates new packages as private. Make each of the three public, or
-servers can't pull them without logging in: GitHub → your profile → *Packages* → `musicman-data` →
-*Package settings* → *Change visibility* → *Public*; then the same for `musicman-business` and
-`musicman-presentation`. Check from a machine that isn't logged in:
-`docker logout ghcr.io; docker pull ghcr.io/darkestabed/musicman-data:latest`.
+**Visibility.** Packages that CI creates are linked to this public repository and are public too. A package
+first created by a manual push is private and not linked, and CI's pushes to it fail with `denied`. Fix it
+once on GitHub: your profile → *Packages* → the package → *Package settings* → *Manage Actions access* → add
+`DarkestAbed/musicman` with the *Write* role, then *Change visibility* → *Public*. Check from a machine that
+isn't logged in: `docker logout ghcr.io; docker pull ghcr.io/darkestabed/musicman-data:latest`.

@@ -125,6 +125,7 @@ Start with `docker compose ps` (all three should be `healthy`) and `docker compo
 | `docker compose pull` says `manifest unknown` / `not found` | That `MUSICMAN_TAG` was never published. Check the tags on the package's page, or use `latest`. |
 | `no matching manifest for linux/arm64` (or `exec format error`) | The images are amd64 only; a Raspberry Pi or other ARM host can't run them. Build from source there after removing `--platform=linux/amd64` from the three Dockerfiles. |
 | `up -d` fails with `lstat …/services: no such file or directory`, or `up -d --no-build` with `No such image` | The images for that `MUSICMAN_TAG` aren't on this machine and there's no source to build from. `docker compose pull` first, then `up -d --no-build`. |
+| The CI *publish* job fails with `denied` on one image | That package was first created by a manual push, so it isn't linked to the repository. Give the repository *Write* access in the package's *Manage Actions access* and make it public (README, Publish), then re-run the job. |
 | `scripts/publish.sh` push fails with `denied: permission_denied` | Not logged in to ghcr.io, or the token lacks `write:packages`. Log in again (README, Publish). |
 | `scripts/smoke.sh` says `install these first` | It needs `docker`, `curl` and `jq` on the server: `sudo dnf install jq` / `sudo apt install jq curl`. |
 | `docker compose up` says `network monitoring declared as external, but could not be found` | `docker network create monitoring` (once). |
