@@ -11,7 +11,7 @@ services:
   data:
     <<: *common
     build: { context: ., dockerfile: services/data/Dockerfile }
-    image: musicman-data
+    image: ghcr.io/darkestabed/musicman-data:${MUSICMAN_TAG:-latest}
     environment:
       DB_PATH: /data/musicman.db
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -22,7 +22,7 @@ services:
   business:
     <<: *common
     build: { context: ., dockerfile: services/business/Dockerfile }
-    image: musicman-business
+    image: ghcr.io/darkestabed/musicman-business:${MUSICMAN_TAG:-latest}
     environment:
       DATA_URL: http://data:8000
       ACOUSTID_KEY: ${ACOUSTID_KEY:-}
@@ -45,7 +45,7 @@ services:
   presentation:
     <<: *common
     build: { context: ., dockerfile: services/presentation/Dockerfile }
-    image: musicman-presentation
+    image: ghcr.io/darkestabed/musicman-presentation:${MUSICMAN_TAG:-latest}
     environment:
       BUSINESS_URL: http://business:8000
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
