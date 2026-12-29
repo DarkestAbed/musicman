@@ -109,3 +109,18 @@ def test_smoke_says_which_tools_are_missing(tmp_path):
     r = subprocess.run([shutil.which("bash"), str(repo / "scripts" / "smoke.sh"), "--no-build"], env=env,
                        capture_output=True, text=True, check=False)
     assert r.returncode != 0 and "curl jq" in r.stderr
+
+
+def test_ci_publishes_only_from_main_after_the_tests_pass():
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    on = wf[True] if True in wf else wf["on"]   # YAML 1.1 reads a bare "on" key as True
+    assert on["push"]["branches"] == ["main"]
+    publish = wf["jobs"]["publish"]
+    assert publish["needs"] == "test"
+    assert "refs/heads/main" in publish["if"] and "push" in publish["if"]
+    assert publish["permissions"] == {"contents": "read", "packages": "write"}
+    assert wf["permissions"] == {"contents": "read"}   # nothing else may write
+    runs = [s.get("run", "") for s in publish["steps"]]
+    assert "scripts/publish.sh" in runs   # one way to publish, the same one the README documents
+    tests = " ".join(s.get("run", "") for s in wf["jobs"]["test"]["steps"])
+    assert "ffmpeg" in tests and "pytest" in tests and "ruff check" in tests

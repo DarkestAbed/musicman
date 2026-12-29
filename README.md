@@ -115,8 +115,13 @@ scripts/local-smoke.sh   # runs all three services locally against temp folders 
 
 ## Publish the images to GHCR
 
-The images are `ghcr.io/darkestabed/musicman-{data,business,presentation}`, amd64 only. From a clean
-checkout of the commit to release (no `.env` needed):
+The images are `ghcr.io/darkestabed/musicman-{data,business,presentation}`, amd64 only.
+
+**Automatically:** every push to `main` runs the tests (`.github/workflows/ci.yml`); when they pass, CI
+publishes the images as `:<short commit>` and `:latest`. Pull requests run the tests only.
+
+**By hand**, e.g. to publish a named version, from a clean checkout of the commit to release (no `.env`
+needed):
 
 ```bash
 # once per machine: a GitHub token (classic) with the write:packages scope
